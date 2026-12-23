@@ -106,9 +106,10 @@ class StoreViewModel(private val context: Context) : ViewModel() {
             val fetched = withContext(Dispatchers.IO) { ru.vibemoments.vmtis.catalog.FeedClient().fetch(source.url) }
             val parsed = fetched.source ?: return@forEach
             parsed.groupedApps().forEach { app ->
-                val release = pickHighest(app) ?: return@forEach
                 val installed = container.packageState.installed(app.packageName)
-                rows += AppRowUi(app, source.id, source.name, release, installed, updateStatusFor(installed, release))
+                app.byChannel.values.sortedBy { it.channel.ordinal }.forEach { release ->
+                    rows += AppRowUi(app, source.id, source.name, release, installed, updateStatusFor(installed, release))
+                }
             }
         }
         _state.update { it.copy(userRows = rows) }
@@ -120,16 +121,14 @@ class StoreViewModel(private val context: Context) : ViewModel() {
             if (state !is SourceFeedState.Ready) return@forEach
             val sourceName = state.source.name
             state.source.groupedApps().forEach { app ->
-                val release = pickHighest(app) ?: return@forEach
                 val installed = container.packageState.installed(app.packageName)
-                rows += AppRowUi(app, sourceId, sourceName, release, installed, updateStatusFor(installed, release))
+                app.byChannel.values.sortedBy { it.channel.ordinal }.forEach { release ->
+                    rows += AppRowUi(app, sourceId, sourceName, release, installed, updateStatusFor(installed, release))
+                }
             }
         }
         return rows
     }
-
-    private fun pickHighest(app: GroupedApp): AndroidRelease? =
-        app.byChannel.values.maxByOrNull { it.versionCode }
 
     fun install(sourceId: String, release: AndroidRelease) {
         val key = "${sourceId}:${release.packageName}"

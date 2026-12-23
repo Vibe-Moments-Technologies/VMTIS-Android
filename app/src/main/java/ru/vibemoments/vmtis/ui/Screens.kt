@@ -51,7 +51,7 @@ fun OfficialScreen(state: UiState, onRefresh: () -> Unit, onInstall: (String, ru
             if (state.official.fromCache) {
                 item { Text("Показан кеш: сеть недоступна", style = MaterialTheme.typography.bodySmall) }
             }
-            items(state.officialRows, key = { it.sourceId + it.app.packageName }) { row ->
+            items(state.officialRows, key = { it.sourceId + it.app.packageName + ":" + it.release.channel.wireName }) { row ->
                 AppCard(row, state.installProgress["${row.sourceId}:${row.release.packageName}"], onInstall)
             }
         }
@@ -126,7 +126,7 @@ fun OtherScreen(
         if (state.userRows.isNotEmpty()) {
             item { HorizontalDivider() }
             item { Text("Приложения из моих источников", style = MaterialTheme.typography.titleSmall) }
-            items(state.userRows, key = { "u:" + it.sourceId + it.app.packageName }) { row ->
+            items(state.userRows, key = { "u:" + it.sourceId + it.app.packageName + ":" + it.release.channel.wireName }) { row ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AppCard(row, state.installProgress["${row.sourceId}:${row.release.packageName}"], onInstall, showChannels = true, onSubscribe = onSubscribe)
                 }
@@ -177,7 +177,7 @@ fun AboutScreen(state: UiState) {
                 "Пользовательские источники хранятся только на устройстве.",
             style = MaterialTheme.typography.bodySmall,
         )
-        Text("Лицензия: GPL-3.0-only · Версия 0.1.0", style = MaterialTheme.typography.bodySmall)
+        Text("Лицензия: GPL-3.0-only · Версия ${ru.vibemoments.vmtis.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
     }
 }
 

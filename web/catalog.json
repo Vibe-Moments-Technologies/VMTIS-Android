@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "name": "VMT Insider Store",
+  "sources": [
+    {
+      "id": "krasava",
+      "url": "https://raw.githubusercontent.com/Vibe-Moments-Technologies/krasava-app/gh-pages/apps-android.json"
+    }
+  ]
+}

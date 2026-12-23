@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.os.Build
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -78,7 +77,3 @@ class PackageInstallerHandoff(private val context: Context) {
         else -> "Ошибка установки (код $status): ${message.orEmpty()}"
     }
 }
-
-/** Builds a content URI for sharing a cached APK with the system installer. */
-internal fun apkContentUri(context: Context, file: File) =
-    FileProvider.getUriForFile(context, "${context.packageName}.files", file)

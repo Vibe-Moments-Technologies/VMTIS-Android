@@ -5,28 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Официальный каталог Android-приложений Vibe Moments Technologies.">
   <title>VMT Insider Store</title>
-  <style>
-    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; }
-    body { max-width: 760px; margin: 0 auto; padding: 48px 20px; }
-    h1 { line-height: 1.15; }
-    .card { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 20px; padding: 20px; margin: 16px 0; }
-    .muted { opacity: .7; }
-    a { color: inherit; }
-  </style>
+  <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-  <header>
-    <select id="theme" aria-label="Тема оформления">
-      <option value="system">Системная</option>
-      <option value="light">Светлая</option>
-      <option value="dark">Тёмная</option>
-    </select>
-    <p class="muted">Vibe Moments Technologies</p>
-    <h1>Каталог приложений</h1>
-    <p>Официальный каталог Android-приложений и тестовых сборок VMT.</p>
-  </header>
-  <main id="catalog" aria-live="polite"><p>Загружаем каталог…</p></main>
+  <header><nav class="wrap" aria-label="Основное меню">
+    <a class="brand" href="./"><img src="vmtis.svg" alt="" width="38" height="38">VMT Insider</a>
+    <a href="./#program">О программе</a>
+    <a href="catalog.html">Каталог</a>
+    <a href="https://github.com/Vibe-Moments-Technologies/VMTIS-Android">GitHub ↗</a>
+    <form id="theme" aria-label="Тема оформления"></form>
+  </nav></header><div class="catalog"><h1>Каталог приложений</h1><p>Версии приложений VMT для Android по каналам обновлений.</p></div>
+  <main class="catalog" id="catalog" aria-live="polite"><p>Загружаем каталог…</p></main>
   <script>
     const catalogUrl = new URL('./catalog.json', location.href);
     const main = document.querySelector('#catalog');

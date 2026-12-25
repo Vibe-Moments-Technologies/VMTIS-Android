@@ -7,15 +7,15 @@
       "name": "VMT Insider Store",
       "developerName": "Vibe Moments Technologies",
       "packageName": "ru.vibemoments.vmtis",
-      "version": "0.1.1",
-      "versionCode": 2,
+      "version": "0.1.2",
+      "versionCode": 3,
       "channel": "stable",
       "minSdk": 26,
-      "versionDate": "2026-12-25T18:40:28Z",
-      "releaseNotes": "Первый публичный выпуск VMT Insider Store для Android 8.0 и новее.\n\n- Каталог приложений «Красава!» и «Поиск МИРЭА».\n- Выбор каналов Stable, Beta и Dev. По умолчанию выбран Stable.\n- Проверка обновлений приложений и самого магазина, счётчик на вкладке «Обновления».\n- Проверка APK перед передачей системному установщику Android.\n\nДля установки скачайте VMT-Insider-Store-0.1.1.apk. Если на устройстве уже есть отладочная сборка с другой подписью, Android не сможет обновить её поверх. Удаление старой сборки сотрёт её локальные данные.\n\nSHA-256 сертификата подписи: cc86233830c186859a3e63e53770218e031fa64e965e7b3d3f07adade5c8189f",
-      "downloadURL": "https://github.com/Vibe-Moments-Technologies/VMTIS-Android/releases/download/v0.1.1/VMT-Insider-Store-0.1.1.apk",
+      "versionDate": "2026-12-25T20:56:13Z",
+      "releaseNotes": "Иконки приложений теперь сохраняются на устройстве и доступны без интернета. Главная и карточка приложения используют одну копию изображения.\n\nПри обновлении каталога магазин проверяет, не изменилась ли иконка по прежнему адресу. Если сеть недоступна, на экране остаётся сохранённая картинка.",
+      "downloadURL": "https://github.com/Vibe-Moments-Technologies/VMTIS-Android/releases/download/v0.1.2/VMT-Insider-Store-0.1.2.apk",
       "size": 15401997,
-      "sha256": "8676af8ad165c2feba851d1fe76732568011db4b181707725d1ed4bb7a3619b5",
+      "sha256": "6c2c22b99d64dad092c0990decb33b1c3605fc196706385732472872de3db07c",
       "signingCertificateSha256": "cc86233830c186859a3e63e53770218e031fa64e965e7b3d3f07adade5c8189f"
     }
   ]

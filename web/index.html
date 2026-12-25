@@ -7,6 +7,7 @@
   <meta name="description" content="Устанавливайте приложения VMT на Android и пробуйте новые функции до релиза с VMT Insider Program.">
   <link rel="icon" href="vmtis.svg">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="theme.css">
 </head>
 <body>
   <header><nav class="wrap" aria-label="Основное меню">
@@ -14,6 +15,11 @@
     <a href="#program">О программе</a>
     <a href="catalog.html">Каталог</a>
     <a href="https://github.com/Vibe-Moments-Technologies/VMTIS-Android">GitHub ↗</a>
+    <select id="theme" aria-label="Тема оформления">
+      <option value="system">Системная</option>
+      <option value="light">Светлая</option>
+      <option value="dark">Тёмная</option>
+    </select>
   </nav></header>
   <main>
     <section class="hero">
@@ -28,8 +34,8 @@
           <small>Android 8.0+ <b>·</b> <span>15,4 МБ</span> <b>·</b> <a href="https://github.com/Vibe-Moments-Technologies/VMTIS-Android/releases/latest">Версия 0.1.1 ↗</a></small>
         </div>
         <div class="screens">
-          <a href="catalog.png"><img src="catalog.png" alt="Каталог приложений VMTIS в светлой теме"></a>
-          <a href="channels.png"><img src="channels.png" alt="Выбор канала обновлений приложения «Красава!» в тёмной теме"></a>
+          <a data-screen="catalog" href="catalog.png"><img src="catalog.png" alt="Каталог приложений VMTIS"></a>
+          <a data-screen="channels" href="channels.png"><img src="channels.png" alt="Выбор канала обновлений приложения «Красава!»"></a>
         </div>
       </div>
     </section>
@@ -66,5 +72,6 @@
     }
     latestRelease().catch(() => { /* Keep the bundled release link when offline. */ });
   </script>
+  <script src="theme.js"></script>
 </body>
 </html>

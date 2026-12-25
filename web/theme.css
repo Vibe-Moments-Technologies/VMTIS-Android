@@ -1,0 +1,17 @@
+select {font:inherit;font-size:14px;color:inherit;background:transparent;border:1px solid #8196ad80;border-radius:8px;padding:8px;cursor:pointer}
+[data-theme=dark] {color-scheme:dark}
+[data-theme=dark] body {background:#10151c;color:#f0f5fa}
+[data-theme=dark] .hero {background:linear-gradient(112deg,#121f31 25%,#113558 66%,#105157)}
+[data-theme=dark] .screens:before {opacity:.25}
+[data-theme=dark] :is(p,dd,small,footer) {color:#b9cddd}
+[data-theme=dark] :is(h1 span,dt,a:hover) {color:#71dced}
+[data-theme=dark] .download {background:#71dced;color:#062633}
+[data-theme=dark] :is(dl div,footer) {border-color:#344252}
+@media(max-width:700px) {nav a[href="#program"] {display:none}}
+@media(max-width:550px) {
+  nav a[href^="https:"] {display:none}
+  nav {gap:12px}
+  select {padding:6px;font-size:13px}
+  [data-theme=dark] .hero {background:linear-gradient(#121f31 30%,#113558 65%,#105157)}
+}
+@media(max-width:360px) {.brand {font-size:0;gap:0}}

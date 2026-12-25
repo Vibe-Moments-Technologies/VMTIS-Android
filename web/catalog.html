@@ -6,16 +6,22 @@
   <meta name="description" content="Официальный каталог Android-приложений Vibe Moments Technologies.">
   <title>VMT Insider Store</title>
   <style>
-    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; }
     body { max-width: 760px; margin: 0 auto; padding: 48px 20px; }
     h1 { line-height: 1.15; }
     .card { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 20px; padding: 20px; margin: 16px 0; }
     .muted { opacity: .7; }
     a { color: inherit; }
   </style>
+  <link rel="stylesheet" href="theme.css">
 </head>
 <body>
   <header>
+    <select id="theme" aria-label="Тема оформления">
+      <option value="system">Системная</option>
+      <option value="light">Светлая</option>
+      <option value="dark">Тёмная</option>
+    </select>
     <p class="muted">Vibe Moments Technologies</p>
     <h1>Каталог приложений</h1>
     <p>Официальный каталог Android-приложений и тестовых сборок VMT.</p>
@@ -63,5 +69,6 @@
     }
     load();
   </script>
+  <script src="theme.js"></script>
 </body>
 </html>

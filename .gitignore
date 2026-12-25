@@ -31,3 +31,12 @@ keystore.properties
 Thumbs.db
 *.swp
 *.swo
+
+# Local device screenshots and UI dumps
+.refs/screenshots/
+
+# Local release signing
+/.signing/
+*.dpapi
+recovery.bin
+pass.aes

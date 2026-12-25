@@ -7,7 +7,7 @@ Concise durable context for future development sessions and agents. Updated from
 - Repository: `Vibe-Moments-Technologies/VMTIS-Android`.
 - Android application ID: `ru.vibemoments.vmtis` (approved; do not change).
 - License: GPL-3.0-only is preferred and selected for the project.
-- Krasava is the only official app source to include initially. Poisk MIREA is being rebuilt and can be added after a real compatible Android feed exists and is checked.
+- Official Android app sources currently include Krasava and Poisk MIREA. Poisk MIREA feed: `https://vibe-moments-technologies.github.io/poisk-mirea-app/apps-android.json`; it was checked with schemaVersion 1, platform android, and the supported `preview` channel on 2026-12-23.
 
 ## Product shape
 

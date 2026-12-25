@@ -32,6 +32,24 @@ Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL (wrapper 8.11.1). Пар�
 
 APK появится в `app/build/outputs/apk/debug/app-debug.apk`.
 
+### Локальный Android Emulator
+
+Windows-настройка хранит SDK, AVD и Gradle cache на `D:\Android`. Переменные пользователя: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `ANDROID_USER_HOME`, `ANDROID_EMULATOR_HOME`, `ANDROID_AVD_HOME`, `GRADLE_USER_HOME`, `JAVA_HOME`; `android`, `adb`, `emulator` и build-tools добавлены в PATH.
+
+Создан AVD `VMTIS_Pixel_8_API_37`: Pixel 8, Google APIs, Android 17/API 37.2 stable, x86_64, 4 ядра, 6 GB RAM, automatic GPU, быстрый запуск со snapshots. Это обычный образ Google APIs без Play Store и без root.
+
+```powershell
+.\tools\avd-start.ps1                 # окно эмулятора
+.\tools\avd-start.ps1 -Headless       # без окна
+.\tools\vmtis-device-check.ps1         # собрать, установить, запустить, снять 4 вкладки
+adb devices
+adb logcat
+```
+
+Скриншоты четырёх вкладок и XML дерева интерфейса сохраняются в `.refs/screenshots/`; эта папка исключена из Git. Android CLI доступен как `android`; пользовательский launcher добавляет `--no-metrics` ко всем командам. Его SDK-агентный skill установлен через `android init`.
+
+Для Android Emulator подтверждена доступность WHPX (`emulator -accel-check`). Если QEMU не стартует, установите/восстановите официальный Microsoft Visual C++ Redistributable x64 и проверьте запреты запуска в endpoint security. Не отключайте WHPX, Hyper-V или защитные функции ради запуска.
+
 ## GitHub Actions
 
 Workflow `.github/workflows/android.yml` запускается для pull request в `main`, push в `main` и вручную через **Actions → Android CI → Run workflow**. Он устанавливает JDK 17, Android SDK 35, собирает debug APK через Gradle wrapper и прикладывает его как артефакт `vmtis-debug-apk` на 14 дней.

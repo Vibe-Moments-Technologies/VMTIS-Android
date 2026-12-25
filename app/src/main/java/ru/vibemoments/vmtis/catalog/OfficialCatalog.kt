@@ -1,6 +1,8 @@
 package ru.vibemoments.vmtis.catalog
 
 import android.content.Context
+import ru.vibemoments.vmtis.BuildConfig
+import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -10,6 +12,16 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URI
 import java.util.concurrent.TimeUnit
+
+const val STORE_ID = "vmtis"
+private const val STORE_URL = "https://raw.githubusercontent.com/Vibe-Moments-Technologies/VMTIS-Android/gh-pages/vmtis-android.json"
+
+@Suppress("DEPRECATION")
+internal fun Context.storeSigner(): String {
+    val signer = packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+        .signatures?.singleOrNull() ?: error("Не удалось определить подпись VMTIS")
+    return MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()).joinToString("") { "%02x".format(it) }
+}
 
 /** One official source entry from the hand-maintained web catalog. */
 data class CatalogEntry(val id: String, val url: String)
@@ -26,6 +38,10 @@ data class OfficialCatalog(val sources: List<CatalogEntry>) {
                 CatalogEntry(
                     id = "krasava",
                     url = "https://raw.githubusercontent.com/Vibe-Moments-Technologies/krasava-app/gh-pages/apps-android.json",
+                ),
+                CatalogEntry(
+                    id = "poisk-mirea",
+                    url = "https://vibe-moments-technologies.github.io/poisk-mirea-app/apps-android.json",
                 ),
             ),
         )
@@ -98,13 +114,13 @@ class OfficialCatalogRepository(
         val feeds = LinkedHashMap<String, SourceFeedState>()
         var anyFromCache = false
 
-        catalog.sources.forEach { entry ->
+        catalog.sources.filter { it in OfficialCatalog.BUNDLED.sources }.distinct().forEach { entry ->
             feeds[entry.id] = SourceFeedState.Loading
             val raw = runCatching { fetchText(entry.url) }.getOrNull()
             if (raw != null) {
                 val parsed = AndroidSourceParser.parse(raw, entry.url)
                 if (parsed.isSuccess) {
-                    feedCache.write(entry.id, raw)
+                    feedCache.write(raw, entry.id)
                     feeds[entry.id] = SourceFeedState.Ready(parsed.source!!, parsed.skippedEntries)
                     return@forEach
                 }
@@ -118,6 +134,22 @@ class OfficialCatalogRepository(
             } else {
                 feeds[entry.id] = SourceFeedState.Failed(raw?.let { "Фид не прошёл проверку" } ?: "Источник недоступен")
             }
+        }
+        // Only the dedicated feed may supply the store package.
+        feeds.replaceAll { _, feed ->
+            if (feed !is SourceFeedState.Ready) feed else feed.copy(source = feed.source.copy(
+                releases = feed.source.releases.filterNot { it.packageName == BuildConfig.APPLICATION_ID }
+            ))
+        }
+        val store = feedClient.fetch(STORE_URL)
+        val apk = store.source?.releases?.singleOrNull()
+        if (apk != null && apk.packageName == BuildConfig.APPLICATION_ID && apk.channel == Channel.STABLE &&
+            apk.downloadUrl.startsWith("https://github.com/Vibe-Moments-Technologies/VMTIS-Android/releases/download/") &&
+            apk.signingCertificateSha256 != null && apk.signingCertificateSha256 == runCatching { context.storeSigner() }.getOrNull()
+        ) {
+            feeds[STORE_ID] = SourceFeedState.Ready(store.source, store.skippedEntries)
+        } else if (store.error != "HTTP 404" && (apk == null || !BuildConfig.DEBUG)) {
+            feeds[STORE_ID] = SourceFeedState.Failed("Не удалось проверить обновления VMTIS")
         }
         return OfficialCatalogState(loading = false, feeds = feeds, fromCache = anyFromCache)
     }

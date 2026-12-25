@@ -16,15 +16,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ru.vibemoments.vmtis.catalog.AndroidRelease
 import ru.vibemoments.vmtis.catalog.Channel
-import ru.vibemoments.vmtis.catalog.FeedClient
 import ru.vibemoments.vmtis.core.InstalledApp
 import ru.vibemoments.vmtis.core.PackageStateReader
 import ru.vibemoments.vmtis.core.UpdateStatus
 import ru.vibemoments.vmtis.core.updateStatusFor
-import ru.vibemoments.vmtis.sources.SourcesRepository
 import java.util.concurrent.TimeUnit
 
-/** One update candidate detected for a subscribed app. */
+/** One update candidate detected for an installed app. */
 data class UpdateCandidate(
     val sourceId: String,
     val release: AndroidRelease,
@@ -34,42 +32,43 @@ data class UpdateCandidate(
 /** Result of a background or on-demand update check. */
 data class UpdateCheckResult(val candidates: List<UpdateCandidate>, val checkedSources: Int, val error: String? = null)
 
-/**
- * Checks subscribed channels of user-added sources against installed package state.
- * A higher versionCode on the same package/source/channel is an update candidate.
- */
-class UpdateChecker(
-    private val sourcesRepository: SourcesRepository,
-    private val packageState: PackageStateReader,
-    private val feedClient: FeedClient = FeedClient(),
-) {
-    suspend fun check(): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val subscriptions = sourcesRepository.subscriptionsSnapshot()
-        if (subscriptions.isEmpty()) return@withContext UpdateCheckResult(emptyList(), 0)
-        val sources = sourcesRepository.sourcesSnapshot().associateBy { it.id }
-        val installed = packageState.installedSubset(subscriptions.map { it.packageName }.toSet())
-        val candidates = mutableListOf<UpdateCandidate>()
-        var checked = 0
-        var firstError: String? = null
+internal fun availableUpdates(
+    releases: List<Pair<String, AndroidRelease>>,
+    installed: Map<String, InstalledApp>,
+    deviceApi: Int,
+): List<UpdateCandidate> = releases.mapNotNull { (id, release) ->
+    val current = installed[release.packageName] ?: return@mapNotNull null
+    if (updateStatusFor(current, release) == UpdateStatus.UPDATE_AVAILABLE && (release.minSdk ?: 1) <= deviceApi)
+        UpdateCandidate(id, release, current) else null
+}
 
-        subscriptions.groupBy { it.sourceId }.forEach { (sourceId, subs) ->
-            val userSource = sources[sourceId] ?: return@forEach
-            val result = feedClient.fetch(userSource.url)
-            if (!result.isSuccess) {
-                firstError = firstError ?: result.error
-                return@forEach
-            }
-            checked++
-            val grouped = result.source!!.groupedApps().associateBy { it.packageName }
-            subs.forEach { sub ->
-                val release = grouped[sub.packageName]?.byChannel?.get(sub.channel) ?: return@forEach
-                val inst = installed[sub.packageName] ?: return@forEach
-                if (updateStatusFor(inst, release) == UpdateStatus.UPDATE_AVAILABLE) {
-                    candidates += UpdateCandidate(sourceId, release, inst)
-                }
+class UpdateChecker(
+    private val catalog: ru.vibemoments.vmtis.catalog.OfficialCatalogRepository,
+    private val packageState: PackageStateReader,
+    private val sources: ru.vibemoments.vmtis.sources.SourcesRepository,
+) {
+    suspend fun check() = withContext(Dispatchers.IO) {
+        val channels = sources.subscriptionsSnapshot().associate { "${it.sourceId}:${it.packageName}" to it.channel }
+        evaluate(catalog.load(true), channelPreferences = channels)
+    }
+
+    suspend fun evaluate(
+        state: ru.vibemoments.vmtis.catalog.OfficialCatalogState,
+        snapshot: Map<String, InstalledApp>? = null,
+        channelPreferences: Map<String, Channel> = emptyMap(),
+    ): UpdateCheckResult {
+        val feeds = state.feeds.mapNotNull { (id, feed) ->
+            (feed as? ru.vibemoments.vmtis.catalog.SourceFeedState.Ready)?.let { id to it }
+        }
+        val releases = feeds.flatMap { (id, feed) ->
+            feed.source.groupedApps().mapNotNull { app ->
+                app.latestAllowedBy(channelPreferences["$id:${app.packageName}"] ?: Channel.STABLE)?.let { id to it }
             }
         }
-        UpdateCheckResult(candidates.distinctBy { it.sourceId to it.release.packageName }, checked, firstError)
+        val installed = snapshot ?: packageState.installedSubset(releases.map { it.second.packageName }.toSet())
+        val candidates = availableUpdates(releases, installed, android.os.Build.VERSION.SDK_INT)
+        val incomplete = state.fromCache || feeds.isEmpty() || feeds.size != state.feeds.size || feeds.any { it.second.skipped > 0 }
+        return UpdateCheckResult(candidates, feeds.size, if (incomplete) "Часть данных недоступна или устарела" else null)
     }
 }
 
@@ -86,7 +85,13 @@ class UpdateWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as ru.vibemoments.vmtis.core.AppContainerProvider
         val checker = app.container.updateChecker
+        val prefs = applicationContext.getSharedPreferences("vmtis_ui_settings", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("risk_accepted_v1", false) || !prefs.getBoolean("background_checks", true)) return Result.success()
         val result = checker.check()
+        if (result.error == null) prefs.edit().putLong(LAST_CHECK, System.currentTimeMillis()).apply()
+        if (!prefs.getBoolean("notifications", true) || !prefs.getBoolean("background_checks", true)) return Result.success()
+        if (result.error != null) return Result.retry()
+        if (result.candidates.isEmpty()) clear(applicationContext)
         if (result.candidates.isNotEmpty() && canNotify()) {
             notify(result.candidates)
         }
@@ -103,8 +108,13 @@ class UpdateWorker(
                 NotificationChannel(CHANNEL_ID, "Обновления", NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
+        val open = android.content.Intent(applicationContext, ru.vibemoments.vmtis.MainActivity::class.java)
+            .putExtra("updates", true).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val names = candidates.joinToString(", ") { it.release.name }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setContentIntent(android.app.PendingIntent.getActivity(applicationContext, 1, open,
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+            .setOnlyAlertOnce(true)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Доступны обновления")
             .setContentText(names)
@@ -114,9 +124,12 @@ class UpdateWorker(
     }
 
     companion object {
-        private const val CHANNEL_ID = "vmtis_updates"
+        const val LAST_CHECK = "last_successful_update_check"
+        const val CHANNEL_ID = "vmtis_updates"
         private const val NOTIFICATION_ID = 1001
         private const val WORK_NAME = "vmtis-periodic-update-check"
+
+        fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<UpdateWorker>(6, TimeUnit.HOURS)

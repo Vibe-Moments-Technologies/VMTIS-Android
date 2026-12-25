@@ -5,6 +5,10 @@
     {
       "id": "krasava",
       "url": "https://raw.githubusercontent.com/Vibe-Moments-Technologies/krasava-app/gh-pages/apps-android.json"
+    },
+    {
+      "id": "poisk-mirea",
+      "url": "https://vibe-moments-technologies.github.io/poisk-mirea-app/apps-android.json"
     }
   ]
 }

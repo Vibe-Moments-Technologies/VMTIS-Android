@@ -74,6 +74,9 @@ data class GroupedApp(
     val byChannel: Map<Channel, AndroidRelease>,
 ) {
     val displayName: String get() = byChannel.values.first().name
+    fun latestAllowedBy(channel: Channel): AndroidRelease? = byChannel.values
+        .filter { it.channel.ordinal <= channel.ordinal }
+        .maxByOrNull { it.versionCode }
 }
 
 /** Outcome of parsing a feed. `source` is null when the whole feed is unusable. */

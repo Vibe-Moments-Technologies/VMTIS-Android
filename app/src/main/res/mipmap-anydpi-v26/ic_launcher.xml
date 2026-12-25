@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/vmtis_ocean" />
+    <foreground android:drawable="@drawable/vmtis_mark" />
+    <monochrome android:drawable="@drawable/vmtis_mark" />
+</adaptive-icon>

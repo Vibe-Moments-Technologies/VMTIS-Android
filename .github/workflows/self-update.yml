@@ -1,0 +1,53 @@
+name: Publish VMTIS update feed
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: vmtis-update-feed
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: android-actions/setup-android@v3
+      - name: Inspect the latest stable APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sdkmanager 'build-tools;35.0.0'
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
+          python3 tools/update-feed.py "$RUNNER_TEMP"
+      - name: Update gh-pages without replacing the catalog
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code origin refs/heads/gh-pages; then
+            git fetch --depth=1 origin refs/heads/gh-pages
+            git switch --detach FETCH_HEAD
+          else
+            git switch --orphan gh-pages
+          fi
+          file=vmtis-android.json
+          if test -f "$file"; then
+            jq -e --slurpfile old "$file" '
+              .apps[0] as $new | $old[0].apps[0] as $prev |
+              $new.signingCertificateSha256 == $prev.signingCertificateSha256 and
+              ($new.versionCode > $prev.versionCode or
+               ($new.versionCode == $prev.versionCode and $new.sha256 == $prev.sha256))
+            ' "$RUNNER_TEMP/$file"
+          fi
+          cp "$RUNNER_TEMP/$file" "$file"
+          git add -- "$file"
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "Update VMTIS Android feed"
+            git push origin HEAD:refs/heads/gh-pages
+          fi

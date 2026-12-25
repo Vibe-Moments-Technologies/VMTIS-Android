@@ -19,6 +19,9 @@ class AndroidPackageStateReader(private val context: Context) : ru.vibemoments.v
     override suspend fun installedSubset(packageNames: Collection<String>): Map<String, ru.vibemoments.vmtis.core.InstalledApp> =
         packageNames.mapNotNull { pkg -> read(pkg)?.let { pkg to it } }.toMap()
 
+    /** Synchronous read for UI action derivation (PackageManager query is fast). */
+    fun installedVersionCode(packageName: String): Long? = read(packageName)?.versionCode
+
     private fun read(packageName: String): ru.vibemoments.vmtis.core.InstalledApp? = runCatching {
         val info: PackageInfo = if (android.os.Build.VERSION.SDK_INT >= 33) {
             pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
@@ -26,20 +29,35 @@ class AndroidPackageStateReader(private val context: Context) : ru.vibemoments.v
             @Suppress("DEPRECATION")
             pm.getPackageInfo(packageName, 0)
         }
+        toInstalled(info)
+    }.getOrElse { e ->
+        // Fallback: some API 37 builds reject getPackageInfo for visible packages; scan installed list.
+        val fromList = runCatching {
+            val list = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
+            list.firstOrNull { it.packageName == packageName }?.let { toInstalled(it) }
+        }.getOrNull()
+        fromList
+    }
+
+    private fun toInstalled(info: PackageInfo): ru.vibemoments.vmtis.core.InstalledApp {
         val appInfo = info.applicationInfo
-        ru.vibemoments.vmtis.core.InstalledApp(
+        return ru.vibemoments.vmtis.core.InstalledApp(
             packageName = info.packageName,
             versionName = info.versionName ?: "",
             versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong(),
             isSystem = appInfo != null && (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0,
         )
-    }.getOrNull()
+    }
 }
 
 /**
  * Streams an APK to private app storage while computing SHA-256 and byte count.
- * Rejects early on size overflow; verification of the final digest happens in the
- * installer before any handoff to Android.
+ * Every redirect hop is validated (HTTPS, no credentials, max 4 hops).
  */
 class ApkDownloader(
     private val context: Context,
@@ -54,15 +72,15 @@ class ApkDownloader(
     data class Result(val file: File, val sha256: String, val bytes: Long)
 
     fun download(
-        url: String,
         release: AndroidRelease,
-        onProgress: (read: Long, total: Long) -> Unit,
+        onProgress: (read: Long, total: Long, call: okhttp3.Call) -> Unit,
     ): Result {
-        var currentUrl = url
+        var currentUrl = release.downloadUrl
         repeat(MAX_REDIRECTS + 1) { hop ->
             requireHttps(currentUrl)
             val request = okhttp3.Request.Builder().url(currentUrl).build()
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            call.execute().use { response ->
                 if (response.code in REDIRECT_CODES) {
                     require(hop < MAX_REDIRECTS) { "Слишком много перенаправлений при загрузке APK" }
                     val location = response.header("Location") ?: error("Редирект без Location")
@@ -76,7 +94,7 @@ class ApkDownloader(
                     error("Размер сервера ($declared) не совпадает с заявленным (${release.size})")
                 }
                 val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
-                val target = File(dir, "${release.packageName}-${release.versionCode}.apk")
+                val target = File(dir, "partial-${release.packageName}-${release.versionCode}.apk")
                 if (target.exists()) target.delete()
                 val digest = MessageDigest.getInstance("SHA-256")
                 var total = 0L
@@ -90,7 +108,7 @@ class ApkDownloader(
                             require(total <= release.size) { "Файл превышает заявленный размер" }
                             digest.update(buffer, 0, read)
                             out.write(buffer, 0, read)
-                            onProgress(total, release.size)
+                            onProgress(total, release.size, call)
                         }
                     }
                 }
@@ -115,10 +133,7 @@ class ApkDownloader(
     }
 }
 
-/**
- * Reads real metadata from a downloaded APK: package name, versionName, versionCode,
- * minSdk, and signing certificate SHA-256. Uses PackageManager's archive inspection.
- */
+/** Reads real metadata from a downloaded APK: package name, versionName, versionCode, minSdk, signer. */
 class ApkMetadataInspector(private val context: Context) {
 
     data class ApkFacts(
@@ -138,16 +153,22 @@ class ApkMetadataInspector(private val context: Context) {
             )
         } else {
             @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            pm.getPackageArchiveInfo(file.absolutePath, if (android.os.Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
         } ?: error("Не удалось прочитать APK")
-        val si = if (android.os.Build.VERSION.SDK_INT >= 28) {
-            info.signingInfo
-        } else {
-            @Suppress("DEPRECATION")
-            null
-        }
-        val signers = si?.apkContentsSigners?.map { certSha256(it.toByteArray()) } ?: emptyList()
+        val si = if (android.os.Build.VERSION.SDK_INT >= 28) info.signingInfo else null
+        @Suppress("DEPRECATION")
+        val signers = (si?.apkContentsSigners ?: info.signatures)?.map { certSha256(it.toByteArray()) } ?: emptyList()
         val minSdk = if (android.os.Build.VERSION.SDK_INT >= 24) info.applicationInfo?.minSdkVersion else null
+        require(signers.isNotEmpty()) { "Не удалось проверить подпись APK" }
+        require((minSdk ?: 1) <= android.os.Build.VERSION.SDK_INT) { "Для приложения нужен Android API $minSdk или выше" }
+        java.util.zip.ZipFile(file).use { apk ->
+            val abis = apk.entries().asSequence().map { it.name }
+                .filter { it.startsWith("lib/") && it.endsWith(".so") && it.count { c -> c == '/' } == 2 }
+                .map { it.split('/')[1] }.toSet()
+            require(abis.isEmpty() || android.os.Build.SUPPORTED_ABIS.any { it in abis }) {
+                "Сборка не поддерживает процессор устройства. Доступны версии для ${abis.joinToString()}"
+            }
+        }
         return ApkFacts(
             packageName = info.packageName,
             versionName = info.versionName ?: "",
@@ -181,7 +202,5 @@ class ApkVerifier(private val inspector: ApkMetadataInspector) {
         return facts
     }
 
-    /** True when the file carries a signature we can show, but trust is still unproven by the feed alone. */
     fun trustIsUnverified(release: AndroidRelease): Boolean = release.signingCertificateSha256 == null
 }
-

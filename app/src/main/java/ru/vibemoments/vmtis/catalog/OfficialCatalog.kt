@@ -102,6 +102,8 @@ class OfficialCatalogRepository(
         .build(),
     private val feedClient: FeedClient = FeedClient(),
 ) {
+    internal suspend fun refreshIcons(state: OfficialCatalogState) = IconRefresh.refresh(context, client, state)
+
     private val catalogCache = CacheFile(context, "official-catalog.json")
     private val feedCache = CacheFile(context, "official-feeds")
 

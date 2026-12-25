@@ -200,7 +200,9 @@ class StoreViewModel(private val context: Context) : ViewModel() {
         refreshGeneration++
         _state.update { it.copy(updatesChecking = true, official = it.official.copy(loading = true)) }
         viewModelScope.launch {
-            applyCatalog(withContext(Dispatchers.IO) { container.catalogRepository.load(force) }, fetched = true)
+            val loaded = withContext(Dispatchers.IO) { container.catalogRepository.load(force) }
+            applyCatalog(loaded, fetched = true)
+            container.catalogRepository.refreshIcons(loaded)
         }
     }
 

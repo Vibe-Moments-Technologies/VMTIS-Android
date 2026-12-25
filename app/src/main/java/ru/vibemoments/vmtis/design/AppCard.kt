@@ -28,7 +28,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import ru.vibemoments.vmtis.catalog.IconRefresh
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import ru.vibemoments.vmtis.catalog.AndroidRelease
 import ru.vibemoments.vmtis.core.InstalledApp
 import ru.vibemoments.vmtis.core.InstalledApp as Installed
@@ -55,12 +62,20 @@ fun AppIconTile(release: AndroidRelease, size: androidx.compose.ui.unit.Dp = 56.
         contentAlignment = Alignment.Center,
     ) {
         if (release.iconUrl != null) {
-            AsyncImage(
-                model = release.iconUrl,
-                contentDescription = null,
-                modifier = Modifier.size(size),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            )
+            val context = LocalContext.current
+            // Decode once at the largest displayed size, including on the catalog screen.
+            val pixels = with(LocalDensity.current) { 80.dp.roundToPx() }
+            val request = remember(context, release.iconUrl, pixels) {
+                ImageRequest.Builder(context).data(release.iconUrl).memoryCacheKey(release.iconUrl).size(pixels).build()
+            }
+            key(IconRefresh.revisions.collectAsState().value[release.iconUrl]) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    modifier = Modifier.size(size),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                )
+            }
         } else {
             Icon(
                 Icons.Filled.Apps,

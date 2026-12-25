@@ -49,7 +49,9 @@ class UpdateChecker(
 ) {
     suspend fun check() = withContext(Dispatchers.IO) {
         val channels = sources.subscriptionsSnapshot().associate { "${it.sourceId}:${it.packageName}" to it.channel }
-        evaluate(catalog.load(true), channelPreferences = channels)
+        val loaded = catalog.load(true)
+        catalog.refreshIcons(loaded)
+        evaluate(loaded, channelPreferences = channels)
     }
 
     suspend fun evaluate(

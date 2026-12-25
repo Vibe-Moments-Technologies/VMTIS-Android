@@ -1,6 +1,8 @@
 package ru.vibemoments.vmtis
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
 import ru.vibemoments.vmtis.catalog.OfficialCatalogRepository
 import ru.vibemoments.vmtis.core.ApkInstaller
 import ru.vibemoments.vmtis.core.AppContainer
@@ -12,7 +14,12 @@ import ru.vibemoments.vmtis.sources.SourcesRepository
 import ru.vibemoments.vmtis.updates.UpdateChecker
 import ru.vibemoments.vmtis.updates.UpdateWorker
 
-class VmtisApplication : Application(), AppContainerProvider {
+class VmtisApplication : Application(), AppContainerProvider, ImageLoaderFactory {
+
+    // Icons are keyed by URL. Keep cached artwork usable past GitHub's short HTTP expiry.
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .respectCacheHeaders(false)
+        .build()
 
     /** Single coordinator shared by all screens; enforces one active download at a time. */
     val installCoordinator: InstallCoordinator by lazy { InstallCoordinator(this, AndroidPackageStateReader(this)) }

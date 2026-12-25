@@ -3,65 +3,68 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Официальный каталог Android-приложений Vibe Moments Technologies.">
-  <title>VMT Insider Store</title>
-  <style>
-    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-    body { max-width: 760px; margin: 0 auto; padding: 48px 20px; }
-    h1 { line-height: 1.15; }
-    .card { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 20px; padding: 20px; margin: 16px 0; }
-    .muted { opacity: .7; }
-    a { color: inherit; }
-  </style>
+  <title>VMT Insider Store — приложения VMT для Android</title>
+  <meta name="description" content="Устанавливайте приложения VMT на Android и пробуйте новые функции до релиза с VMT Insider Program.">
+  <link rel="icon" href="vmtis.svg">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <p class="muted">Vibe Moments Technologies</p>
-    <h1>VMT Insider Store</h1>
-    <p>Официальный каталог Android-приложений и тестовых сборок VMT.</p>
-  </header>
-  <main id="catalog" aria-live="polite"><p>Загружаем каталог…</p></main>
+  <header><nav class="wrap" aria-label="Основное меню">
+    <a class="brand" href="./"><img src="vmtis.svg" alt="" width="38" height="38">VMT Insider</a>
+    <a href="#program">О программе</a>
+    <a href="catalog.html">Каталог</a>
+    <a href="https://github.com/Vibe-Moments-Technologies/VMTIS-Android">GitHub ↗</a>
+  </nav></header>
+  <main>
+    <section class="hero">
+      <div class="wrap layout">
+        <div class="intro">
+          <h1>VMT Insider<br><span>Store</span></h1>
+          <p>Приложения VMT для Android. Выбирайте стабильные версии или пробуйте новые функции до официального релиза.</p>
+          <a class="download" href="https://github.com/Vibe-Moments-Technologies/VMTIS-Android/releases/download/v0.1.1/VMT-Insider-Store-0.1.1.apk">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+            Скачать APK
+          </a>
+          <small>Android 8.0+ <b>·</b> <span>15,4 МБ</span> <b>·</b> <a href="https://github.com/Vibe-Moments-Technologies/VMTIS-Android/releases/latest">Версия 0.1.1 ↗</a></small>
+        </div>
+        <div class="screens">
+          <a href="catalog.png"><img src="catalog.png" alt="Каталог приложений VMTIS в светлой теме"></a>
+          <a href="channels.png"><img src="channels.png" alt="Выбор канала обновлений приложения «Красава!» в тёмной теме"></a>
+        </div>
+      </div>
+    </section>
+    <section id="program" class="wrap layout">
+      <div>
+        <h2>VMT Insider Program</h2>
+        <p>Программа раннего доступа к приложениям VMT. Чтобы участвовать, откройте приложение в магазине и выберите Beta или Dev. Регистрация не нужна.</p>
+        <p>Магазин предложит самую свежую сборку из доступных вам каналов. В тестовых версиях возможны ошибки.</p>
+      </div>
+      <dl>
+        <div><dt>Stable</dt><dd>Только стабильные релизы. Этот канал выбран по умолчанию.</dd></div>
+        <div><dt>Beta</dt><dd>Стабильные версии и сборки для тестирования перед релизом.</dd></div>
+        <div><dt>Dev</dt><dd>Все каналы, включая ранние сборки с экспериментальными функциями.</dd></div>
+      </dl>
+    </section>
+  </main>
+  <footer class="wrap">Vibe Moments Technologies <a href="https://github.com/Vibe-Moments-Technologies/VMTIS-Android/issues">Сообщить об ошибке ↗</a></footer>
   <script>
-    const catalogUrl = new URL('./catalog.json', location.href);
-    const main = document.querySelector('#catalog');
-    const safeText = (value) => String(value ?? '');
-    async function load() {
-      try {
-        const catalogResponse = await fetch(catalogUrl, { cache: 'no-cache' });
-        if (!catalogResponse.ok) throw new Error(`Каталог: HTTP ${catalogResponse.status}`);
-        const catalog = await catalogResponse.json();
-        if (catalog.schemaVersion !== 1 || !Array.isArray(catalog.sources)) throw new Error('Неизвестный формат каталога');
-        const items = await Promise.all(catalog.sources.map(async source => {
-          try {
-            const response = await fetch(source.url, { cache: 'no-cache' });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const feed = await response.json();
-            if (feed.schemaVersion !== 1 || feed.platform !== 'android' || !Array.isArray(feed.apps)) throw new Error('Фид не поддерживается');
-            return { source, feed };
-          } catch (error) { return { source, error: error.message }; }
-        }));
-        main.replaceChildren();
-        for (const { source, feed, error } of items) {
-          const section = document.createElement('section');
-          section.className = 'card';
-          const title = document.createElement('h2');
-          title.textContent = safeText(feed?.name || source.id);
-          section.append(title);
-          if (error) {
-            const p = document.createElement('p'); p.className = 'muted'; p.textContent = `Источник временно недоступен: ${error}`; section.append(p);
-          } else {
-            for (const app of feed.apps) {
-              if (!['stable', 'beta', 'preview'].includes(String(app.channel).toLowerCase())) continue;
-              const p = document.createElement('p');
-              p.textContent = `${safeText(app.name || app.packageName)} · ${safeText(app.version)} · ${String(app.channel).toLowerCase() === 'preview' ? 'Dev' : safeText(app.channel)}`;
-              section.append(p);
-            }
-          }
-          main.append(section);
-        }
-      } catch (error) { main.textContent = `Не удалось загрузить каталог: ${error.message}`; }
+    async function latestRelease() {
+      const response = await fetch('https://raw.githubusercontent.com/Vibe-Moments-Technologies/VMTIS-Android/gh-pages/vmtis-android.json');
+      if (!response.ok) return;
+      const feed = await response.json();
+      const apk = feed.apps?.[0];
+      if (feed.schemaVersion !== 1 || feed.platform !== 'android' ||
+          apk?.packageName !== 'ru.vibemoments.vmtis' || apk.channel !== 'stable' ||
+          !/^\d+\.\d+\.\d+$/.test(apk.version) || !Number.isSafeInteger(apk.size) || apk.size <= 0 ||
+          !Number.isSafeInteger(apk.minSdk) || apk.minSdk !== 26 ||
+          apk.signingCertificateSha256 !== 'cc86233830c186859a3e63e53770218e031fa64e965e7b3d3f07adade5c8189f') return;
+      const base = 'https://github.com/Vibe-Moments-Technologies/VMTIS-Android/releases/download/v' + apk.version + '/';
+      if (apk.downloadURL !== base + 'VMT-Insider-Store-' + apk.version + '.apk') return;
+      document.querySelector('.download').href = apk.downloadURL;
+      document.querySelector('small span').textContent = (apk.size / 1e6).toFixed(1).replace('.', ',') + ' МБ';
+      document.querySelector('small a').textContent = 'Версия ' + apk.version + ' ↗';
     }
-    load();
+    latestRelease().catch(() => { /* Keep the bundled release link when offline. */ });
   </script>
 </body>
 </html>

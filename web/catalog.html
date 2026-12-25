@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Официальный каталог Android-приложений Vibe Moments Technologies.">
+  <title>VMT Insider Store</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { max-width: 760px; margin: 0 auto; padding: 48px 20px; }
+    h1 { line-height: 1.15; }
+    .card { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 20px; padding: 20px; margin: 16px 0; }
+    .muted { opacity: .7; }
+    a { color: inherit; }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="muted">Vibe Moments Technologies</p>
+    <h1>Каталог приложений</h1>
+    <p>Официальный каталог Android-приложений и тестовых сборок VMT.</p>
+  </header>
+  <main id="catalog" aria-live="polite"><p>Загружаем каталог…</p></main>
+  <script>
+    const catalogUrl = new URL('./catalog.json', location.href);
+    const main = document.querySelector('#catalog');
+    const safeText = (value) => String(value ?? '');
+    async function load() {
+      try {
+        const catalogResponse = await fetch(catalogUrl, { cache: 'no-cache' });
+        if (!catalogResponse.ok) throw new Error(`Каталог: HTTP ${catalogResponse.status}`);
+        const catalog = await catalogResponse.json();
+        if (catalog.schemaVersion !== 1 || !Array.isArray(catalog.sources)) throw new Error('Неизвестный формат каталога');
+        const items = await Promise.all(catalog.sources.map(async source => {
+          try {
+            const response = await fetch(source.url, { cache: 'no-cache' });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const feed = await response.json();
+            if (feed.schemaVersion !== 1 || feed.platform !== 'android' || !Array.isArray(feed.apps)) throw new Error('Фид не поддерживается');
+            return { source, feed };
+          } catch (error) { return { source, error: error.message }; }
+        }));
+        main.replaceChildren();
+        for (const { source, feed, error } of items) {
+          const section = document.createElement('section');
+          section.className = 'card';
+          const title = document.createElement('h2');
+          title.textContent = safeText(feed?.name || source.id);
+          section.append(title);
+          if (error) {
+            const p = document.createElement('p'); p.className = 'muted'; p.textContent = `Источник временно недоступен: ${error}`; section.append(p);
+          } else {
+            for (const app of feed.apps) {
+              if (!['stable', 'beta', 'preview'].includes(String(app.channel).toLowerCase())) continue;
+              const p = document.createElement('p');
+              p.textContent = `${safeText(app.name || app.packageName)} · ${safeText(app.version)} · ${String(app.channel).toLowerCase() === 'preview' ? 'Dev' : safeText(app.channel)}`;
+              section.append(p);
+            }
+          }
+          main.append(section);
+        }
+      } catch (error) { main.textContent = `Не удалось загрузить каталог: ${error.message}`; }
+    }
+    load();
+  </script>
+</body>
+</html>

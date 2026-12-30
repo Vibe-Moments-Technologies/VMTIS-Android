@@ -52,14 +52,16 @@ interface PackageStateReader {
 /** Where a downloaded, verified APK lives before being handed to PackageInstaller. */
 data class DownloadedApk(val filePath: String, val packageName: String, val versionCode: Long)
 
+enum class InstallIssue { NETWORK, STORAGE, INTEGRITY, INCOMPATIBLE, INSTALLER, UNKNOWN }
+
 /** Progress of a single install/update. */
 sealed interface InstallProgress {
     data object Idle : InstallProgress
     data class Downloading(val bytesRead: Long, val totalBytes: Long) : InstallProgress
     data class Verifying(val stage: String) : InstallProgress
     data object AwaitingUserConsent : InstallProgress
-    data object Installed : InstallProgress
-    data class Failed(val reason: String) : InstallProgress
+    data object HandedOff : InstallProgress
+    data class Failed(val reason: String, val issue: InstallIssue = InstallIssue.UNKNOWN) : InstallProgress
 }
 
 /** Install/update entry point (implemented in install workstream). */

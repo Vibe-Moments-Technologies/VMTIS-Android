@@ -3,6 +3,7 @@ package ru.vibemoments.vmtis
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import ru.vibemoments.vmtis.catalog.iconClient
 import ru.vibemoments.vmtis.catalog.OfficialCatalogRepository
 import ru.vibemoments.vmtis.core.ApkInstaller
 import ru.vibemoments.vmtis.core.AppContainer
@@ -18,6 +19,7 @@ class VmtisApplication : Application(), AppContainerProvider, ImageLoaderFactory
 
     // Icons are keyed by URL. Keep cached artwork usable past GitHub's short HTTP expiry.
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .okHttpClient { iconClient() }
         .respectCacheHeaders(false)
         .build()
 

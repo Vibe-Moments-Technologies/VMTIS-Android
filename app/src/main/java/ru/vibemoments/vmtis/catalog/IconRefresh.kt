@@ -2,6 +2,7 @@ package ru.vibemoments.vmtis.catalog
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import androidx.core.content.edit
 import coil.imageLoader
 import coil.memory.MemoryCache
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +16,6 @@ import okhttp3.Request
 import okio.ByteString.Companion.toByteString
 
 internal object IconRefresh {
-    private const val LIMIT = 4L * 1024 * 1024
     private val lock = Mutex()
     val revisions = MutableStateFlow<Map<String, Int>>(emptyMap())
 
@@ -23,7 +23,7 @@ internal object IconRefresh {
         withContext(Dispatchers.IO) {
             lock.withLock {
                 state.feeds.values.filterIsInstance<SourceFeedState.Ready>()
-                    .flatMap { it.source.releases }.mapNotNull { it.iconUrl }.distinct()
+                    .filterNot { it.fromCache }.flatMap { it.source.releases }.mapNotNull { it.iconUrl }.distinct()
                     .forEach { url ->
                         // A failed icon check must not interrupt updates for other apps.
                         runCatching { checkIcon(context, client, url) }
@@ -31,6 +31,7 @@ internal object IconRefresh {
             }
         }
 
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     private fun checkIcon(context: Context, client: OkHttpClient, url: String) {
         val loader = context.imageLoader
         val disk = loader.diskCache ?: return
@@ -38,7 +39,7 @@ internal object IconRefresh {
         val snapshot = disk.openSnapshot(url) ?: return
         snapshot.use {
             val file = snapshot.data.toFile()
-            if (file.length() !in 1..LIMIT) return
+            if (file.length() !in 1..ICON_BYTES) return
             val previous = file.readBytes().toByteString().sha256()
             val tags = context.getSharedPreferences("icon_etags", Context.MODE_PRIVATE)
             val request = Request.Builder().url(url)
@@ -49,8 +50,8 @@ internal object IconRefresh {
             }
             client.newCall(request.build()).execute().use { response ->
                 if (response.code != 200) return
-                val body = response.body ?: return
-                if (body.contentLength() > LIMIT || body.source().request(LIMIT + 1)) return
+                val body = response.body
+                body.requireWithin(ICON_BYTES)
                 val bytes = body.bytes()
                 val hash = bytes.toByteString().sha256()
                 if (hash != previous) {
@@ -71,7 +72,7 @@ internal object IconRefresh {
                     loader.memoryCache?.remove(MemoryCache.Key(url))
                     revisions.update { it + (url to ((it[url] ?: 0) + 1)) }
                 }
-                tags.edit().putString(url, response.header("ETag")?.let { "${hash.hex()} $it" }).apply()
+                tags.edit { putString(url, response.header("ETag")?.let { "${hash.hex()} $it" }) }
             }
         }
     }

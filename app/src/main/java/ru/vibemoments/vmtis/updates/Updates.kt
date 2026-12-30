@@ -1,6 +1,14 @@
 package ru.vibemoments.vmtis.updates
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.edit
+import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -8,14 +16,13 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ru.vibemoments.vmtis.catalog.AndroidRelease
 import ru.vibemoments.vmtis.catalog.Channel
+import ru.vibemoments.vmtis.catalog.OfficialCatalogState
+import ru.vibemoments.vmtis.catalog.SourceFeedState
 import ru.vibemoments.vmtis.core.InstalledApp
 import ru.vibemoments.vmtis.core.PackageStateReader
 import ru.vibemoments.vmtis.core.UpdateStatus
@@ -32,6 +39,21 @@ data class UpdateCandidate(
 /** Result of a background or on-demand update check. */
 data class UpdateCheckResult(val candidates: List<UpdateCandidate>, val checkedSources: Int, val error: String? = null)
 
+// Unsupported records need a publisher fix, not an endless WorkManager retry.
+internal fun OfficialCatalogState.hasFreshFeeds(): Boolean =
+    feeds.isNotEmpty() && !fromCache && feeds.values.all { it is SourceFeedState.Ready && !it.fromCache }
+
+private fun OfficialCatalogState.isFresh(id: String) = (feeds[id] as? SourceFeedState.Ready)?.fromCache == false
+
+internal fun OfficialCatalogState.freshCandidates(candidates: List<UpdateCandidate>) =
+    candidates.filter { isFresh(it.sourceId) }
+
+internal fun UpdateCandidate.notificationKey() = "$sourceId:${release.packageName}:${release.versionCode}"
+
+// Keep only the last known versions for a temporarily unavailable source.
+internal fun OfficialCatalogState.notificationHistory(previous: Set<String>, current: Set<String>) =
+    current + previous.filterNot { isFresh(it.substringBefore(':')) }
+
 internal fun availableUpdates(
     releases: List<Pair<String, AndroidRelease>>,
     installed: Map<String, InstalledApp>,
@@ -47,20 +69,22 @@ class UpdateChecker(
     private val packageState: PackageStateReader,
     private val sources: ru.vibemoments.vmtis.sources.SourcesRepository,
 ) {
-    suspend fun check() = withContext(Dispatchers.IO) {
-        val channels = sources.subscriptionsSnapshot().associate { "${it.sourceId}:${it.packageName}" to it.channel }
+    suspend fun check() = checkWithCatalog().second
+
+    internal suspend fun checkWithCatalog() = withContext(Dispatchers.IO) {
         val loaded = catalog.load(true)
         catalog.refreshIcons(loaded)
-        evaluate(loaded, channelPreferences = channels)
+        val channels = sources.subscriptionsSnapshot().associate { "${it.sourceId}:${it.packageName}" to it.channel }
+        loaded to evaluate(loaded, channelPreferences = channels)
     }
 
     suspend fun evaluate(
-        state: ru.vibemoments.vmtis.catalog.OfficialCatalogState,
+        state: OfficialCatalogState,
         snapshot: Map<String, InstalledApp>? = null,
         channelPreferences: Map<String, Channel> = emptyMap(),
     ): UpdateCheckResult {
         val feeds = state.feeds.mapNotNull { (id, feed) ->
-            (feed as? ru.vibemoments.vmtis.catalog.SourceFeedState.Ready)?.let { id to it }
+            (feed as? SourceFeedState.Ready)?.let { id to it }
         }
         val releases = feeds.flatMap { (id, feed) ->
             feed.source.groupedApps().mapNotNull { app ->
@@ -69,7 +93,7 @@ class UpdateChecker(
         }
         val installed = snapshot ?: packageState.installedSubset(releases.map { it.second.packageName }.toSet())
         val candidates = availableUpdates(releases, installed, android.os.Build.VERSION.SDK_INT)
-        val incomplete = state.fromCache || feeds.isEmpty() || feeds.size != state.feeds.size || feeds.any { it.second.skipped > 0 }
+        val incomplete = !state.hasFreshFeeds() || feeds.any { it.second.skipped > 0 }
         return UpdateCheckResult(candidates, feeds.size, if (incomplete) "Часть данных недоступна или устарела" else null)
     }
 }
@@ -89,49 +113,82 @@ class UpdateWorker(
         val checker = app.container.updateChecker
         val prefs = applicationContext.getSharedPreferences("vmtis_ui_settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("risk_accepted_v1", false) || !prefs.getBoolean("background_checks", true)) return Result.success()
-        val result = checker.check()
-        if (result.error == null) prefs.edit().putLong(LAST_CHECK, System.currentTimeMillis()).apply()
-        if (!prefs.getBoolean("notifications", true) || !prefs.getBoolean("background_checks", true)) return Result.success()
-        if (result.error != null) return Result.retry()
-        if (result.candidates.isEmpty()) clear(applicationContext)
-        if (result.candidates.isNotEmpty() && canNotify()) {
-            notify(result.candidates)
+        val (state, result) = try {
+            checker.checkWithCatalog()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return retryOnce()
         }
-        return Result.success()
+        if (isStopped || !prefs.getBoolean("background_checks", true)) return Result.success()
+        val fresh = state.hasFreshFeeds()
+        if (fresh && result.error == null) prefs.edit { putLong(LAST_CHECK, System.currentTimeMillis()) }
+        val candidates = state.freshCandidates(result.candidates)
+        if (fresh && candidates.isEmpty()) clear(applicationContext)
+        if (candidates.isNotEmpty() && prefs.getBoolean("notifications", true)) {
+            notify(candidates, prefs, state)
+        }
+        return if (fresh) Result.success() else retryOnce()
     }
 
-    private fun canNotify(): Boolean =
-        NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()
+    private fun retryOnce(): Result = if (runAttemptCount == 0) Result.retry() else Result.success()
 
-    private fun notify(candidates: List<UpdateCandidate>) {
-        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Обновления", NotificationManager.IMPORTANCE_DEFAULT),
-            )
+    private fun notify(candidates: List<UpdateCandidate>, prefs: SharedPreferences, state: OfficialCatalogState) {
+        if (Build.VERSION.SDK_INT >= 33 && applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) return
+        val nm = applicationContext.getSystemService(NotificationManager::class.java) ?: return
+        if (!nm.areNotificationsEnabled()) return
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Обновления", NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        if (nm.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return
+
+        val previous = prefs.getStringSet(NOTIFIED, null).orEmpty()
+        val keys = candidates.mapTo(mutableSetOf()) { it.notificationKey() }
+        if (previous.containsAll(keys)) {
+            if (!state.hasFreshFeeds() || previous == keys) return
+            // A smaller set may refresh a visible notification but must not restore a dismissed one.
+            if (nm.activeNotifications.none { it.id == NOTIFICATION_ID }) {
+                prefs.edit { putStringSet(NOTIFIED, keys) }
+                return
+            }
         }
         val open = android.content.Intent(applicationContext, ru.vibemoments.vmtis.MainActivity::class.java)
             .putExtra("updates", true).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val names = candidates.joinToString(", ") { it.release.name }
+        val names = candidates.joinToString("\n", limit = 4, truncated = "…") {
+            "${it.release.name.take(64)} · ${it.release.version.take(40)}"
+        }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setContentIntent(android.app.PendingIntent.getActivity(applicationContext, 1, open,
                 android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
             .setOnlyAlertOnce(true)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Доступны обновления")
-            .setContentText(names)
+            .setSmallIcon(ru.vibemoments.vmtis.R.drawable.vmtis_mark)
+            .setContentTitle(if (candidates.size == 1) "Доступно обновление" else "Доступны обновления")
+            .setContentText(names.substringBefore('\n'))
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$names\nНажмите, чтобы открыть раздел «Обновления»."))
+            .setNumber(candidates.size)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .build()
-        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+        try {
+            nm.notify(NOTIFICATION_ID, notification)
+            prefs.edit { putStringSet(NOTIFIED, state.notificationHistory(previous, keys)) }
+        } catch (_: SecurityException) {
+            // Android can revoke notification access between checking and posting.
+        }
     }
 
     companion object {
         const val LAST_CHECK = "last_successful_update_check"
         const val CHANNEL_ID = "vmtis_updates"
+        private const val NOTIFIED = "notified_update_versions"
         private const val NOTIFICATION_ID = 1001
         private const val WORK_NAME = "vmtis-periodic-update-check"
 
-        fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        fun clear(context: Context) {
+            context.getSharedPreferences("vmtis_ui_settings", Context.MODE_PRIVATE).edit { remove(NOTIFIED) }
+            context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<UpdateWorker>(6, TimeUnit.HOURS)

@@ -1,9 +1,13 @@
 package ru.vibemoments.vmtis.ui
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +31,7 @@ import ru.vibemoments.vmtis.sources.UserSource
 import ru.vibemoments.vmtis.install.PackageAddedObserver
 import ru.vibemoments.vmtis.updates.UpdateCandidate
 import ru.vibemoments.vmtis.updates.UpdateWorker
+import ru.vibemoments.vmtis.updates.hasFreshFeeds
 
 /** One catalog entry: one app, one selected channel, one install action. */
 data class AppRowUi(
@@ -99,21 +104,17 @@ enum class InstallAction {
     UNAVAILABLE,          // installed version is newer or equal
 }
 
-class StoreViewModel(private val context: Context) : ViewModel() {
+class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
     private val container = context.appContainer
-    private val coordinator = (context.applicationContext as VmtisApplication).installCoordinator
+    private val coordinator = context.installCoordinator
     private val prefs = context.getSharedPreferences("vmtis_ui_settings", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(UiState(settings = loadSettings()))
     val state: StateFlow<UiState> = _state.asStateFlow()
-    private var refreshGeneration = 0
+    private val catalogLock = Mutex()
+    private var foreground = false
     private val packageObserver = PackageAddedObserver(context, viewModelScope) { refreshInstalledState() }
 
     init {
-        coordinator.onTrustWarning = { release, signers ->
-            val deferred = CompletableDeferred<Boolean>()
-            _state.update { it.copy(trustPrompt = TrustPrompt(release, signers, deferred)) }
-            deferred.await()
-        }
         viewModelScope.launch {
             coordinator.state.collect { s ->
                 _state.update { it.copy(installProgress = s.progress, cachedKeys = s.cachedKeys, activeKey = s.activeKey) }
@@ -126,36 +127,61 @@ class StoreViewModel(private val context: Context) : ViewModel() {
 
     override fun onCleared() {
         packageObserver.unregister()
-        super.onCleared()
     }
 
-    /** Re-reads installed packages from PackageManager and refreshes all screens. */
+    fun setForeground(active: Boolean) {
+        foreground = active
+        if (active) refreshInstalledState()
+    }
+
     fun refreshInstalledState() {
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         _state.update { it.copy(canInstall = context.packageManager.canRequestPackageInstalls(),
-            canNotify = manager.areNotificationsEnabled() && manager.getNotificationChannel(UpdateWorker.CHANNEL_ID)?.importance != android.app.NotificationManager.IMPORTANCE_NONE) }
-        if (!_state.value.updatesChecking) viewModelScope.launch { applyCatalog(_state.value.official) }
+            canNotify = manager?.areNotificationsEnabled() == true &&
+                manager.getNotificationChannel(UpdateWorker.CHANNEL_ID)?.importance != android.app.NotificationManager.IMPORTANCE_NONE) }
+        if (!_state.value.updatesChecking) viewModelScope.launch { applyCatalog() }
     }
 
-    private suspend fun applyCatalog(loaded: OfficialCatalogState, fetched: Boolean = false) {
-        val generation = ++refreshGeneration
-        val channelPrefs = loadChannelPrefs()
-        val rows = buildRows(loaded, channelPrefs)
-        if (generation != refreshGeneration) return
-        val result = container.updateChecker.evaluate(loaded, rows.mapNotNull { it.installed }.associateBy { it.packageName }, channelPrefs)
-        if (fetched && result.error == null) {
-            prefs.edit().putLong(UpdateWorker.LAST_CHECK, System.currentTimeMillis()).apply()
+    fun showMessage(text: String) = _state.update { it.copy(message = text) }
+
+    private fun checkFailed() {
+        val message = "Не удалось проверить версии. Повторите проверку позже."
+        _state.update { it.copy(official = it.official.copy(loading = false), updatesChecking = false,
+            updatesChecked = true, updatesError = message, message = message) }
+    }
+
+    private suspend fun applyCatalog(newCatalog: OfficialCatalogState? = null, fetched: Boolean = false) = catalogLock.withLock {
+        val loaded = newCatalog ?: _state.value.official
+        val (rows, result) = try {
+            withContext(Dispatchers.IO) {
+                val channels = loadChannelPrefs()
+                val feeds = loaded.feeds.mapNotNull { (id, feed) ->
+                    (feed as? SourceFeedState.Ready)?.let { Triple(id, it.source.name, it.source.groupedApps()) }
+                }
+                val installed = container.packageState.installedSubset(feeds.flatMap { it.third }.map { it.packageName }.toSet())
+                val rows = feeds.flatMap { (id, name, apps) -> buildRowsFor(id, name, apps, channels, installed) }
+                rows to container.updateChecker.evaluate(loaded, installed, channels)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (!loaded.loading) checkFailed()
+            return@withLock
+        }
+        if (fetched && loaded.hasFreshFeeds() && result.error == null) {
+            prefs.edit { putLong(UpdateWorker.LAST_CHECK, System.currentTimeMillis()) }
         }
         val lastCheck = prefs.getLong(UpdateWorker.LAST_CHECK, 0L)
-        if (result.error == null && result.candidates.isEmpty()) UpdateWorker.clear(context)
+        if (loaded.hasFreshFeeds() && result.error == null && result.candidates.isEmpty()) UpdateWorker.clear(context)
         _state.update { old ->
             val detail = old.selectedApp?.let { d ->
                 rows.find { it.sourceId == d.sourceId && it.app.packageName == d.app.packageName }?.let {
-                    d.copy(app = it.app, installed = it.installed, release = it.app.latestAllowedBy(d.selectedChannel))
+                    d.copy(app = it.app, installed = it.installed, selectedChannel = it.selectedChannel, release = it.release)
                 }
             }
-            old.copy(official = loaded, officialRows = rows, selectedApp = detail, updates = result.candidates,
-                updatesChecking = false, updatesChecked = true, lastCheck = lastCheck, updatesError = result.error)
+            val checking = if (newCatalog == null) old.updatesChecking else loaded.loading
+            old.copy(official = loaded.copy(loading = checking), officialRows = rows, selectedApp = detail, updates = result.candidates,
+                updatesChecking = checking, updatesChecked = !checking, lastCheck = lastCheck, updatesError = result.error)
         }
     }
 
@@ -166,62 +192,74 @@ class StoreViewModel(private val context: Context) : ViewModel() {
     )
 
     fun setTheme(value: Boolean?) {
-        prefs.edit().putInt("dark_theme", when (value) { null -> -1; true -> 1; false -> 0 }).apply()
+        prefs.edit { putInt("dark_theme", when (value) { null -> -1; true -> 1; false -> 0 }) }
         _state.update { it.copy(settings = it.settings.copy(darkTheme = value)) }
     }
 
     fun setBackgroundChecks(enabled: Boolean) {
         if (!enabled) UpdateWorker.clear(context)
-        prefs.edit().putBoolean("background_checks", enabled).apply()
+        prefs.edit { putBoolean("background_checks", enabled) }
         if (enabled) UpdateWorker.schedule(context) else UpdateWorker.cancel(context)
         _state.update { it.copy(settings = it.settings.copy(backgroundChecks = enabled)) }
     }
 
     fun setNotifications(enabled: Boolean) {
         if (!enabled) UpdateWorker.clear(context)
-        prefs.edit().putBoolean("notifications", enabled).apply()
+        prefs.edit { putBoolean("notifications", enabled) }
         _state.update { it.copy(settings = it.settings.copy(notifications = enabled)) }
     }
 
     fun clearDownloadCache() {
-        coordinator.clearCache()
-        _state.update { it.copy(message = "Кеш загрузок очищен") }
+        viewModelScope.launch {
+            val cleared = withContext(Dispatchers.IO) { runCatching { coordinator.clearCache() }.getOrDefault(false) }
+            showMessage(if (cleared) "Загрузки очищены" else "Не удалось удалить все файлы. Повторите после завершения загрузок.")
+        }
+    }
+
+    private suspend fun askTrust(release: AndroidRelease, signers: List<String>): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        _state.update { it.copy(trustPrompt = TrustPrompt(release, signers, answer)) }
+        return try {
+            answer.await()
+        } finally {
+            _state.update { it.copy(trustPrompt = null) }
+        }
     }
 
     fun answerTrustPrompt(consent: Boolean) {
         val prompt = _state.value.trustPrompt ?: return
         _state.update { it.copy(trustPrompt = null) }
         prompt.deferred.complete(consent)
-        if (!consent) coordinator.clearTransientProgress()
     }
 
     fun refreshOfficial(force: Boolean = false) {
         if (_state.value.updatesChecking) return
-        refreshGeneration++
         _state.update { it.copy(updatesChecking = true, official = it.official.copy(loading = true)) }
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) { container.catalogRepository.load(force) }
+            val repository = container.catalogRepository
+            val loaded = try {
+                if (_state.value.officialRows.isEmpty()) {
+                    withContext(Dispatchers.IO) { repository.cached() }?.let { applyCatalog(it) }
+                }
+                repository.load(force)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                checkFailed()
+                return@launch
+            }
             applyCatalog(loaded, fetched = true)
-            container.catalogRepository.refreshIcons(loaded)
+            repository.refreshIcons(loaded)
         }
     }
 
-    private suspend fun buildRows(official: OfficialCatalogState, channelPrefs: Map<String, Channel>): List<AppRowUi> {
-        val rows = mutableListOf<AppRowUi>()
-        official.feeds.forEach { (sourceId, state) ->
-            if (state !is SourceFeedState.Ready) return@forEach
-            rows += buildRowsFor(sourceId, state.source.name, state.source.groupedApps(), channelPrefs)
-        }
-        return rows
-    }
-
-    private suspend fun buildRowsFor(
+    private fun buildRowsFor(
         sourceId: String,
         sourceName: String,
         apps: List<GroupedApp>,
         channelPrefs: Map<String, Channel>,
+        installed: Map<String, InstalledApp>,
     ): List<AppRowUi> {
-        val installed = container.packageState.installedSubset(apps.map { it.packageName })
         return apps.map { app ->
             val key = "$sourceId:${app.packageName}"
             val channel = channelPrefs[key] ?: Channel.STABLE
@@ -240,23 +278,20 @@ class StoreViewModel(private val context: Context) : ViewModel() {
     fun openApp(detail: AppDetail) = _state.update { it.copy(selectedApp = detail) }
     fun closeApp() = _state.update { it.copy(selectedApp = null) }
 
-    /** Switching channel cancels an in-flight download belonging to the same package. */
     fun selectChannel(channel: Channel) {
         val current = _state.value.selectedApp ?: return
         if (current.selectedChannel == channel) return
-        val release = current.app.latestAllowedBy(channel)
-        val activeKey = _state.value.activeKey
-        if (activeKey != null && activeKey.startsWith("${current.sourceId}:${current.app.packageName}:")) {
-            viewModelScope.launch { coordinator.cancel() }
-        }
-        _state.update { state -> state.copy(selectedApp = current.copy(selectedChannel = channel, release = release),
-            officialRows = state.officialRows.map { row ->
-                if (row.sourceId == current.sourceId && row.app.packageName == current.app.packageName)
-                    row.copy(selectedChannel = channel, release = release, status = release?.let { updateStatusFor(row.installed, it) }) else row
-            }) }
+        if (_state.value.activeKey?.startsWith("${current.sourceId}:${current.app.packageName}:") == true) return
         viewModelScope.launch {
-            container.sourcesRepository.subscribe(current.sourceId, current.app.packageName, channel)
-            if (!_state.value.updatesChecking) applyCatalog(_state.value.official)
+            try {
+                container.sourcesRepository.subscribe(current.sourceId, current.app.packageName, channel)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showMessage("Не удалось сохранить канал. Проверьте свободное место и повторите попытку.")
+                return@launch
+            }
+            applyCatalog()
         }
     }
 
@@ -265,7 +300,7 @@ class StoreViewModel(private val context: Context) : ViewModel() {
         val key = coordinator.keyOf(sourceId, release)
         val progress = _state.value.installProgress[key]
         if (progress is InstallProgress.Downloading) return InstallAction.CANCEL
-        if (progress is InstallProgress.AwaitingUserConsent) return InstallAction.HANDOFF
+        if (progress is InstallProgress.Verifying || progress is InstallProgress.AwaitingUserConsent) return InstallAction.HANDOFF
         if ((release.minSdk ?: 1) > android.os.Build.VERSION.SDK_INT) return InstallAction.UNAVAILABLE
         if (status == UpdateStatus.UP_TO_DATE) return InstallAction.UNAVAILABLE
         if (status == UpdateStatus.DOWNGRADE_OR_SAME_FAMILY) return InstallAction.UNAVAILABLE
@@ -274,25 +309,21 @@ class StoreViewModel(private val context: Context) : ViewModel() {
 
     fun startOrCancel(sourceId: String, release: AndroidRelease) {
         val key = coordinator.keyOf(sourceId, release)
-        if (_state.value.activeKey == key || _state.value.installProgress[key] is InstallProgress.Downloading) {
-            viewModelScope.launch { coordinator.cancel() }
+        if (_state.value.installProgress[key] is InstallProgress.Downloading) {
+            viewModelScope.launch {
+                coordinator.cancel()
+                showMessage("Загрузка отменена")
+            }
             return
         }
-        val installedVersion = (container.packageState as? ru.vibemoments.vmtis.install.AndroidPackageStateReader)?.installedVersionCode(release.packageName)
-        if (installedVersion == release.versionCode) return
-        if (installedVersion != null && installedVersion > release.versionCode) {
-            _state.update { it.copy(message = "Android блокирует откат: у выбранного APK versionCode ниже установленного") }
+        if (_state.value.activeKey != null) {
+            showMessage("Дождитесь завершения текущей загрузки или отмените её.")
             return
         }
-        if (installedVersion == release.versionCode) return
+        fun stillSelected() = _state.value.selectedApp?.let { it.sourceId == sourceId && it.release == release } == true
         viewModelScope.launch {
-            if ((release.minSdk ?: 1) > android.os.Build.VERSION.SDK_INT) return@launch
-            coordinator.downloadAndInstall(sourceId, release) { result ->
-                if (result is InstallProgress.Failed) {
-                    _state.update { it.copy(message = result.reason) }
-                } else if (result is InstallProgress.Installed) {
-                    _state.update { it.copy(message = "APK передан установщику Android") }
-                }
+            coordinator.downloadAndInstall(sourceId, release, ::askTrust, { foreground && stillSelected() }) { result ->
+                if (result is InstallProgress.Failed && !stillSelected()) showMessage(result.reason)
             }
         }
     }
@@ -319,7 +350,7 @@ class StoreViewModel(private val context: Context) : ViewModel() {
                     preview = null,
                     message = res.fold(
                         onSuccess = { s -> "Источник «${s.name}» добавлен" },
-                        onFailure = { e -> e.message ?: "Не удалось добавить источник" },
+                        onFailure = { "Не удалось сохранить источник. Проверьте адрес и свободное место." },
                     ),
                 )
             }

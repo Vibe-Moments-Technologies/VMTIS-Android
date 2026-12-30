@@ -8,13 +8,13 @@
 
 ## Стек и параметры сборки
 
-Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL (wrapper 8.11.1). Параметры приложения:
+Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL (wrapper 9.9.4). Параметры приложения:
 
 | Параметр | Значение |
 | --- | --- |
 | applicationId | `ru.vibemoments.vmtis` |
 | minSdk | 26 (Android 8) |
-| compileSdk / targetSdk | 35 |
+| compileSdk / targetSdk | 37.2 / 37 |
 | JDK | 17 |
 | Версия приложения | `version.properties` |
 
@@ -22,7 +22,7 @@ Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL (wrapper 8.11.1). Пар�
 
 ### Локальная сборка на Windows
 
-1. Установите JDK 17 и Android SDK Platform 35 + build-tools 35.0.0 через Android Studio SDK Manager или `sdkmanager`.
+1. Установите JDK 17 и Android SDK Platform 37.2 + build-tools 36.0.0 через Android Studio SDK Manager или `sdkmanager`.
 2. Укажите путь к SDK в `local.properties` (игнорируется Git): `sdk.dir=E:\Android\Sdk`.
 3. Соберите APK:
 
@@ -52,9 +52,9 @@ adb logcat
 
 ## GitHub Actions
 
-Workflow `.github/workflows/android.yml` запускается для pull request в `main`, push в `main` и вручную через **Actions → Android CI → Run workflow**. Он устанавливает JDK 17, Android SDK 35, собирает debug APK через Gradle wrapper и прикладывает его как артефакт `vmtis-debug-apk` на 14 дней.
+Workflow `.github/workflows/android.yml` запускается для pull request в `main`, push в `main` и вручную через **Actions → Android CI → Run workflow**. Он устанавливает JDK 17, Android SDK 37.2, собирает debug APK через Gradle wrapper и прикладывает его как артефакт `vmtis-debug-apk` на 14 дней.
 
-Workflow сейчас собирает debug APK и не публикует релиз. Для подписанного релиза понадобятся отдельный защищённый keystore и GitHub Actions secrets; не коммитьте ключи, пароли или release APK. Перед добавлением release workflow надо закрепить отпечаток сертификата и проверить обновление на Android-устройстве.
+Подписанный APK собирается локально через `tools/release.ps1`. При публикации стабильного релиза GitHub Actions проверяет APK и обновляет [фид магазина](docs/SELF_UPDATE.md). Храните ключ и пароли вне Git.
 
 ## Источники и безопасность
 
@@ -65,10 +65,6 @@ Workflow сейчас собирает debug APK и не публикует ре
 - SHA-256 из фида не считается независимым подтверждением издателя. При первой установке без независимо доверенного отпечатка показывается явное предупреждение и требуется согласие пользователя.
 - Пользовательские источники, настройки и кеш хранятся локально и не меняют официальный каталог. Неизвестные схемы и неподдерживаемые каналы не устанавливаются.
 - Фоновые проверки обновлений выполняются WorkManager с интервалом не менее 6 часов; установка внешних APK всегда требует действия пользователя.
-
-## Непроверенное в этой среде
-
-Сборка debug APK и проверка манифеста через `aapt` выполнялись локально. Устройственные проверки (реальная установка/отказ, конфликт подписи, обновление с сохранением данных, работа PackageInstaller, уведомления и офлайн-поведение на устройстве), а также подписанный релиз и публикация GitHub Pages не выполнялись.
 
 ## Лицензия
 

@@ -3,8 +3,11 @@ package ru.vibemoments.vmtis.updates
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import ru.vibemoments.vmtis.catalog.AndroidRelease
+import ru.vibemoments.vmtis.catalog.AndroidSource
 import ru.vibemoments.vmtis.catalog.Channel
 import ru.vibemoments.vmtis.catalog.GroupedApp
+import ru.vibemoments.vmtis.catalog.OfficialCatalogState
+import ru.vibemoments.vmtis.catalog.SourceFeedState
 import ru.vibemoments.vmtis.core.InstalledApp
 
 class UpdatesTest {
@@ -17,6 +20,42 @@ class UpdatesTest {
     private fun channels(code: Long, api: Int = 35) = availableUpdates(
         releases, mapOf("org.example.app" to InstalledApp("org.example.app", "old", code)), api
     ).map { it.release.channel }
+
+    private val source = AndroidSource("App", null, "https://example.invalid", listOf(releases.first().second))
+    private val update = UpdateCandidate(
+        "official", releases.first().second, InstalledApp("org.example.app", "old", 1),
+    )
+
+    @Test fun skippedEntriesDoNotBlockValidNotificationsOrForceRetry() {
+        val state = OfficialCatalogState(feeds = mapOf("official" to SourceFeedState.Ready(source, skipped = 1)))
+        assertEquals(true, state.hasFreshFeeds())
+        assertEquals(listOf(update), state.freshCandidates(listOf(update)))
+        assertEquals(false, OfficialCatalogState().hasFreshFeeds())
+    }
+
+    @Test fun partialRefreshOnlyNotifiesFreshSourcesAndKeepsLastUnavailableVersions() {
+        val state = OfficialCatalogState(feeds = mapOf(
+            "official" to SourceFeedState.Ready(source, skipped = 0),
+            "cached" to SourceFeedState.Ready(source, skipped = 0, fromCache = true),
+            "missing" to SourceFeedState.Failed("Сеть недоступна"),
+        ), fromCache = true)
+        val cached = update.copy(sourceId = "cached")
+        val missing = update.copy(sourceId = "missing")
+        assertEquals(false, state.hasFreshFeeds())
+        assertEquals(listOf(update), state.freshCandidates(listOf(update, cached, missing)))
+        val previous = setOf(update.notificationKey(), cached.notificationKey(), missing.notificationKey())
+        val newVersion = update.copy(release = releases[1].second).notificationKey()
+        assertEquals(setOf(newVersion, cached.notificationKey(), missing.notificationKey()),
+            state.notificationHistory(previous, setOf(newVersion)))
+    }
+
+    @Test fun notificationIdentityIgnoresDisplayTextButSeparatesSourcesAndLongVersionCodes() {
+        val previous = setOf(update.notificationKey())
+        val renamed = update.copy(release = update.release.copy(name = "New name", version = "new"))
+        assertEquals(true, renamed.notificationKey() in previous)
+        assertEquals(false, update.copy(sourceId = "another").notificationKey() in previous)
+        assertEquals(false, update.copy(release = update.release.copy(versionCode = 3000000000L + (1L shl 32))).notificationKey() in previous)
+    }
 
     @Test fun allNewerChannelsAreReported() {
         assertEquals(Channel.entries.toList(), channels(1))

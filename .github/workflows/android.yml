@@ -26,8 +26,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK platform
         run: |
-          if [ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37'
+          if [ ! -f "$ANDROID_HOME/platforms/android-37.2/android.jar" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2'
           fi
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug

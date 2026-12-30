@@ -1,14 +1,5 @@
 package ru.vibemoments.vmtis.ui
 
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.Surface
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,62 +12,76 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import ru.vibemoments.vmtis.core.InstallIssue
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Update
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ru.vibemoments.vmtis.BuildConfig
-import ru.vibemoments.vmtis.catalog.STORE_ID
-import ru.vibemoments.vmtis.catalog.AndroidRelease
 import ru.vibemoments.vmtis.catalog.Channel
+import ru.vibemoments.vmtis.catalog.STORE_ID
 import ru.vibemoments.vmtis.catalog.SourceFeedState
 import ru.vibemoments.vmtis.core.InstallProgress
-import ru.vibemoments.vmtis.core.UpdateStatus
 import ru.vibemoments.vmtis.design.AppIconTile
-import ru.vibemoments.vmtis.design.ChannelBadge
+import ru.vibemoments.vmtis.design.ChoiceStrip
 import ru.vibemoments.vmtis.design.VmtisAppCard
 import ru.vibemoments.vmtis.design.VmtisCard
 import ru.vibemoments.vmtis.design.VmtisDownloadProgress
@@ -88,79 +93,97 @@ import ru.vibemoments.vmtis.design.VmtisSectionLabel
 import ru.vibemoments.vmtis.design.VmtisSettingsTile
 import ru.vibemoments.vmtis.design.VmtisStatePanel
 import ru.vibemoments.vmtis.design.VmtisTonalButton
+import ru.vibemoments.vmtis.design.cleanName
+import ru.vibemoments.vmtis.design.summary
 import ru.vibemoments.vmtis.sources.SourcePreview
-import ru.vibemoments.vmtis.updates.UpdateCandidate
 
-private val ContentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp)
+private val ContentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+
+@Composable
+private fun RefreshAction(checking: Boolean, label: String, onRefresh: () -> Unit) {
+    FilledTonalIconButton(
+        onClick = onRefresh,
+        enabled = !checking,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            contentColor = MaterialTheme.colorScheme.primary,
+        ),
+    ) {
+        if (checking) CircularProgressIndicator(Modifier.size(21.dp), strokeWidth = 2.dp)
+        else Icon(Icons.Filled.Refresh, label)
+    }
+}
+
+/** Lines from the VMT ocean mark, drawn once per layout and theme. */
+@Composable
+private fun Wave(modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Spacer(modifier.drawWithCache {
+        val w = size.width
+        val h = size.height
+        val strokes = Path()
+        repeat(14) { i ->
+            val t = i / 13f
+            strokes.moveTo(0f, h * (0.26f + t * 0.38f))
+            strokes.cubicTo(w * 0.34f, h * (1.6f - t * 1.1f),
+                w * 0.60f, h * (-0.73f + t * 1.22f), w, h * (0.54f + t * 0.17f))
+        }
+        val brush = Brush.horizontalGradient(listOf(
+            colors.primary.copy(alpha = 0f), colors.primary.copy(alpha = 0.92f),
+            colors.tertiary.copy(alpha = 0.82f), colors.primary.copy(alpha = 0f),
+        ))
+        val stroke = Stroke(width = 1.2.dp.toPx())
+        onDrawBehind { drawPath(strokes, brush, style = stroke) }
+    })
+}
 
 @Composable
 fun OfficialScreen(
     state: UiState,
     onRefresh: () -> Unit,
     onOpen: (AppDetail) -> Unit,
+    onHelp: () -> Unit,
 ) {
     val catalogRows = state.officialRows.filterNot { it.sourceId == STORE_ID }
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = ContentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                VmtisMark(34.dp)
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                VmtisMark(36.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Insider Store", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Обновить каталог")
-                }
+                Text("VMT Insider Store", style = type.titleMedium, modifier = Modifier.weight(1f))
+                RefreshAction(state.official.loading, "Обновить каталог", onRefresh)
+            }
+            Row(Modifier.padding(start = 4.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Приложения", style = type.headlineLarge, modifier = Modifier.widthIn(max = 265.dp).semantics { heading() })
+                Wave(Modifier.padding(start = 12.dp).weight(1f).height(72.dp))
             }
         }
-        item {
-            Text("Приложения", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 20.dp))
-        }
-        if (state.official.fromCache) {
+        val failed = state.official.feeds.filterKeys { it != STORE_ID }.values.filterIsInstance<SourceFeedState.Failed>()
+        if (catalogRows.isEmpty()) {
             item {
-                VmtisStatePanel(
-                    icon = Icons.Filled.CloudOff,
-                    title = "Нет соединения",
-                    description = "Показан сохранённый каталог. Проверьте сеть и обновите при возможности.",
-                    actionLabel = "Повторить",
-                    onAction = onRefresh,
-                )
-            }
-        }
-        val failed = state.official.feeds.values.filterIsInstance<SourceFeedState.Failed>()
-        if (state.official.loading && catalogRows.isEmpty()) {
-            item { VmtisStatePanel(Icons.Filled.Download, "Загружаем каталог", "Получаем актуальные сборки официальных источников", loading = true) }
-        } else if (catalogRows.isEmpty()) {
-            item {
-                VmtisStatePanel(
-                    icon = Icons.Filled.CloudOff,
-                    title = "Каталог пока недоступен",
-                    description = failed.firstOrNull()?.message ?: "Не удалось получить официальный фид. Повторите попытку.",
-                    actionLabel = "Обновить",
-                    onAction = onRefresh,
-                )
+                if (state.official.loading) VmtisStatePanel(Icons.Filled.Download, "Загружаем каталог", "Проверяем доступные версии", loading = true)
+                else VmtisStatePanel(Icons.Filled.CloudOff, "Каталог пока недоступен",
+                    failed.firstOrNull()?.message ?: "Проверьте подключение к интернету.", "Повторить", onRefresh)
+                if (!state.official.loading) TextButton(onClick = onHelp) { Text("Помощь с каталогом") }
             }
         } else {
-            items(catalogRows, key = { it.sourceId + ":" + it.app.packageName }) { row ->
-                val info = row.app.byChannel[Channel.STABLE] ?: row.app.byChannel.values.first()
-                val colors = MaterialTheme.colorScheme
-                val type = MaterialTheme.typography
-                Row(Modifier.fillMaxWidth().clickable { onOpen(row.detail()) }.padding(vertical = 14.dp)) {
-                    AppIconTile(info, 60.dp)
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(info.cleanName(), style = type.titleLarge, modifier = Modifier.weight(1f))
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Открыть", tint = colors.onSurfaceVariant)
-                        }
-                        info.summary()?.let { Text(it, style = type.bodyMedium, color = colors.onSurfaceVariant) }
-                        if (row.installed != null) Text(if (row.status == UpdateStatus.UPDATE_AVAILABLE) "Есть обновление" else "Установлено",
-                            style = type.labelMedium, color = colors.primary)
-                    }
+            if (!state.official.loading && (state.official.fromCache || failed.isNotEmpty())) item {
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CloudOff, null, tint = colors.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (failed.isEmpty()) "Показан сохранённый каталог" else "Часть каталога недоступна",
+                        modifier = Modifier.weight(1f), style = type.bodyMedium, color = colors.onSurfaceVariant)
+                    TextButton(onClick = onHelp) { Text("Помощь") }
                 }
-                HorizontalDivider(Modifier.padding(start = 76.dp), color = colors.outlineVariant)
+            }
+            items(catalogRows, key = { it.sourceId + ":" + it.app.packageName }) { row ->
+                VmtisAppCard(row) { onOpen(row.detail()) }
             }
         }
     }
@@ -170,61 +193,97 @@ private fun AppRowUi.detail() =
     AppDetail(sourceId, sourceName, app, installed, selectedChannel, false, release)
 
 @Composable
-fun UpdatesScreen(state: UiState, onCheck: () -> Unit, onOpen: (AppDetail) -> Unit) {
+fun UpdatesScreen(state: UiState, onCheck: () -> Unit, onOpen: (AppDetail) -> Unit, onHelp: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = ContentPadding) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = ContentPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Обновления", style = type.headlineMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = onCheck, enabled = !state.updatesChecking) {
-                    Icon(Icons.Filled.Refresh, "Проверить обновления", tint = colors.primary)
-                }
+            val checked = state.lastCheck.takeIf { it > 0 }?.let {
+                val pattern = if (android.text.format.DateUtils.isToday(it)) "'сегодня в' HH:mm" else "dd.MM.yyyy, HH:mm"
+                android.text.format.DateFormat.format(pattern, it).toString()
             }
-            if (state.lastCheck > 0) {
-                val time = android.text.format.DateFormat.format("dd.MM.yyyy, HH:mm", state.lastCheck)
-                Text("Последняя проверка · $time", style = type.bodyMedium, color = colors.onSurfaceVariant)
+            Row(Modifier.padding(start = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                VmtisScreenTitle("Обновления", Modifier.weight(1f), when {
+                    state.updatesChecking -> "Проверяем версии…"
+                    checked != null -> "Проверено · $checked"
+                    state.updates.isNotEmpty() -> "Доступно обновлений: ${state.updates.size}"
+                    else -> null
+                })
+                RefreshAction(state.updatesChecking, "Проверить обновления", onCheck)
             }
         }
-        if (state.updatesChecking) {
-            item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 24.dp)) }
-        } else {
-            state.updatesError?.let { error ->
-                item { Text(error, style = type.bodyMedium, color = colors.error, modifier = Modifier.padding(vertical = 20.dp)) }
-            }
-            if (state.updatesChecked && state.updatesError == null && state.updates.isEmpty()) {
-                item {
-                    val installed = state.officialRows.any { it.sourceId != STORE_ID && it.installed != null }
-                    Column(Modifier.fillParentMaxHeight(0.78f).fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Icon(if (installed) Icons.Filled.CheckCircle else Icons.Filled.Download, null,
-                            modifier = Modifier.size(52.dp), tint = colors.primary)
-                        Spacer(Modifier.height(16.dp))
-                        Text(if (installed) "Все приложения обновлены" else "Нет установленных приложений",
-                            style = type.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Spacer(Modifier.height(6.dp))
-                        Text(if (installed) "В выбранных каналах нет новых версий" else "Установите приложение из каталога",
-                            style = type.bodyMedium, color = colors.onSurfaceVariant)
+        if (state.updatesChecked && !state.updatesChecking && state.updates.isEmpty()) {
+            item {
+                val installed = state.officialRows.any { it.sourceId != STORE_ID && it.installed != null }
+                val incomplete = state.updatesError != null
+                val icon = when {
+                    incomplete -> Icons.Outlined.Info
+                    installed -> Icons.Filled.CheckCircle
+                    else -> Icons.Filled.SystemUpdateAlt
+                }
+                val title = when {
+                    incomplete -> "Проверка неполная"
+                    installed -> "Всё обновлено"
+                    else -> "Обновлений пока нет"
+                }
+                Column(Modifier.fillMaxWidth().padding(top = 42.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Wave(Modifier.fillMaxWidth().height(116.dp))
+                        Box(Modifier.size(88.dp).background(colors.background, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(icon, null, Modifier.size(60.dp), tint = colors.primary)
+                        }
+                    }
+                    Text(title, style = type.headlineMedium, textAlign = TextAlign.Center)
+                    Text(when {
+                        incomplete -> state.checkExplanation()
+                        installed -> "В выбранных каналах нет новых версий."
+                        else -> "Здесь появятся обновления магазина и установленных приложений."
+                    }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        style = type.bodyLarge, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
+                    if (incomplete) Row {
+                        TextButton(onClick = onCheck) { Text("Повторить") }
+                        TextButton(onClick = onHelp) { Text("Помощь") }
                     }
                 }
             }
-            items(state.updates) { candidate ->
-                val info = candidate.release
-                val row = state.officialRows.first { it.sourceId == candidate.sourceId && it.app.packageName == info.packageName }
-                Row(Modifier.fillMaxWidth().clickable { onOpen(row.detail()) }.padding(vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+        }
+        items(state.updates, key = { it.sourceId + ":" + it.release.packageName }) { candidate ->
+            val info = candidate.release
+            val row = state.officialRows.firstOrNull { it.sourceId == candidate.sourceId && it.app.packageName == info.packageName }
+                ?: return@items
+            VmtisCard(onClick = { onOpen(row.detail()) }) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     AppIconTile(info, 54.dp)
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(info.cleanName(), style = type.titleLarge)
                         Text(candidate.installed.versionName, style = type.bodyMedium, color = colors.onSurfaceVariant)
                         Text("→ ${info.version} · ${info.channel.label}", style = type.labelLarge, color = colors.primary)
                     }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Открыть", tint = colors.onSurfaceVariant)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
                 }
-                HorizontalDivider(Modifier.padding(start = 70.dp), color = colors.outlineVariant)
             }
         }
+        if (!state.updatesChecking && state.updatesError != null && state.updates.isNotEmpty()) item {
+            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Outlined.Info, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                Text(state.checkExplanation(), Modifier.weight(1f), style = type.bodyMedium, color = colors.onSurfaceVariant)
+                TextButton(onClick = onHelp) { Text("Помощь") }
+            }
+        }
+    }
+}
+
+private fun UiState.checkExplanation(): String {
+    val skipped = official.feeds.values.filterIsInstance<SourceFeedState.Ready>()
+        .filter { it.skipped > 0 }.joinToString { "«${it.source.name.take(48)}»" }
+    return when {
+        official.fromCache -> "Часть версий взята из сохранённого каталога. Проверьте подключение и повторите проверку."
+        official.feeds.values.any { it is SourceFeedState.Failed } ->
+            "Не удалось получить все версии. Попробуйте обновить список позже."
+        skipped.isNotEmpty() -> "В каталоге $skipped есть неподдерживаемые записи. Остальные версии проверены."
+        else -> updatesError.orEmpty()
     }
 }
 
@@ -236,72 +295,94 @@ fun AboutScreen(
     onNotifications: (Boolean) -> Unit,
     onPermission: () -> Unit,
     onClearCache: () -> Unit,
+    onHelp: () -> Unit,
+    onMessage: (String) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val themeLabels = listOf(null to "Системная", false to "Светлая", true to "Тёмная")
-
+    fun openLink(url: String) {
+        runCatching { uriHandler.openUri(url) }
+            .onFailure { onMessage("Не удалось открыть ссылку. Проверьте, установлен ли браузер.") }
+    }
+    val settings = state.settings
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = ContentPadding) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = ContentPadding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
-            Text("Другое", style = type.headlineMedium, modifier = Modifier.padding(vertical = 8.dp))
-            Text("Тема оформления", style = type.titleMedium, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
-            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(colors.surfaceContainer).padding(4.dp)) {
-                themeLabels.forEach { (value, label) ->
-                    val selected = state.settings.darkTheme == value
-                    Box(Modifier.weight(1f).clip(MaterialTheme.shapes.small)
-                        .background(if (selected) colors.primary else colors.surfaceContainer)
-                        .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { onTheme(value) }
-                        .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        Text(label, style = type.labelLarge, color = if (selected) colors.onPrimary else colors.onSurfaceVariant)
+            VmtisScreenTitle("Другое", modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+        }
+        item {
+            VmtisSectionLabel("Тема оформления")
+            val themes = listOf(null, false, true)
+            ChoiceStrip(listOf("Система", "Светлая", "Тёмная"), themes.indexOf(settings.darkTheme)) { onTheme(themes[it]) }
+        }
+        item {
+            VmtisSectionLabel("Обновления")
+            VmtisCard {
+                VmtisSettingsTile(Icons.Outlined.Schedule, "Фоновая проверка", "Примерно раз в 6 часов при наличии сети",
+                    checked = settings.backgroundChecks, onCheckedChange = onBackground)
+                GroupDivider()
+                VmtisSettingsTile(Icons.Outlined.Notifications, "Уведомления", when {
+                    !settings.backgroundChecks -> "Включите фоновую проверку"
+                    !state.canNotify -> "Разрешите уведомления в Android"
+                    else -> "О новых версиях приложений"
+                }, checked = settings.notifications && state.canNotify && settings.backgroundChecks,
+                    enabled = settings.backgroundChecks, onCheckedChange = onNotifications)
+            }
+        }
+        item {
+            VmtisSectionLabel("Установка и хранение")
+            VmtisCard {
+                VmtisSettingsTile(Icons.Outlined.Security, "Установка приложений",
+                    if (state.canInstall) "Разрешена в Android" else "Разрешить в настройках Android", onClick = onPermission)
+                GroupDivider()
+                VmtisSettingsTile(Icons.Outlined.Delete, "Очистить загрузки", when {
+                    state.activeKey != null -> "Дождитесь завершения загрузки"
+                    state.cachedKeys.isEmpty() -> "Сохранённых APK нет"
+                    else -> "Сохранено APK — ${state.cachedKeys.size}"
+                }, onClick = onClearCache.takeIf { state.activeKey == null && state.cachedKeys.isNotEmpty() })
+            }
+        }
+        item {
+            VmtisSectionLabel("О магазине")
+            VmtisCard {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VmtisMark(40.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text("VMT Insider Store", style = type.titleMedium)
+                        Text("Версия ${BuildConfig.VERSION_NAME} · сборка ${BuildConfig.VERSION_CODE}", style = type.bodySmall, color = colors.onSurfaceVariant)
                     }
                 }
+                GroupDivider()
+                VmtisSettingsTile(Icons.AutoMirrored.Outlined.HelpOutline, "Помощь и поддержка", "Подсказки и отчёт о проблеме", onClick = onHelp)
+                GroupDivider()
+                VmtisSettingsTile(Icons.AutoMirrored.Filled.OpenInNew, "Проект на GitHub",
+                    onClick = { openLink("https://github.com/Vibe-Moments-Technologies/VMTIS-Android") })
+                GroupDivider()
+                VmtisSettingsTile(Icons.Outlined.Info, "Лицензия", "GPL-3.0-only",
+                    onClick = { openLink("https://www.gnu.org/licenses/gpl-3.0.txt") })
             }
-        }
-        item {
-            Text("Обновления", style = type.titleMedium, color = colors.primary, modifier = Modifier.padding(top = 24.dp))
-            VmtisSettingsTile(Icons.Filled.Schedule, "Фоновая проверка", "Примерно раз в 6 часов при наличии сети",
-                trailing = { Switch(state.settings.backgroundChecks, onBackground) })
-            VmtisSettingsTile(Icons.Filled.Update, "Уведомления", when {
-                !state.settings.backgroundChecks -> "Включите фоновую проверку"
-                !state.canNotify -> "Разрешите уведомления в Android"
-                else -> "О новых версиях в выбранных каналах"
-            }, trailing = {
-                Switch(state.settings.notifications && state.canNotify && state.settings.backgroundChecks,
-                    onNotifications, enabled = state.settings.backgroundChecks)
-            })
-            HorizontalDivider(color = colors.outlineVariant)
-            VmtisSettingsTile(Icons.Filled.Security, "Установка приложений",
-                if (state.canInstall) "Разрешена в Android" else "Разрешить в настройках Android", onClick = onPermission)
-            VmtisSettingsTile(Icons.Filled.Delete, "Очистить загрузки", "APK в кеше: ${state.cachedKeys.size}", onClick = onClearCache)
-            HorizontalDivider(color = colors.outlineVariant)
-        }
-        item {
-            Row(Modifier.padding(top = 20.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                VmtisMark(36.dp)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("VMT Insider Store", style = type.titleMedium)
-                    Text("Версия ${BuildConfig.VERSION_NAME} · сборка ${BuildConfig.VERSION_CODE}", style = type.bodySmall, color = colors.onSurfaceVariant)
-                }
-            }
-            VmtisSettingsTile(Icons.AutoMirrored.Filled.OpenInNew, "Проект VMTIS", "Исходный код и описание", onClick = { runCatching { uriHandler.openUri("https://github.com/Vibe-Moments-Technologies/VMTIS-Android") } })
-            VmtisSettingsTile(Icons.Filled.Info, "Лицензия", "GPL-3.0-only", onClick = { runCatching { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.txt") } })
         }
     }
 }
 
-private fun AndroidRelease.cleanName() = name.replace(Regex("""(?i)\s*\((stable|beta|dev|preview)\)$"""), "")
-private fun AndroidRelease.summary() = description?.substringBefore("\n\nКанал:")?.trim()?.takeIf { it.isNotBlank() }
+@Composable
+private fun GroupDivider() {
+    HorizontalDivider(Modifier.padding(start = 55.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
 
 /** Full app detail screen with channel switcher and honest metadata. */
 @Composable
-fun AppDetailScreen(
+internal fun AppDetailScreen(
     detail: AppDetail,
     progress: InstallProgress?,
     action: InstallAction,
+    canInstall: Boolean,
     onBack: () -> Unit,
     onChannel: (Channel) -> Unit,
+    onHelp: (HelpTopic) -> Unit,
+    checking: Boolean,
+    onRefresh: () -> Unit,
     onAction: () -> Unit,
 ) {
     val release = detail.release
@@ -313,98 +394,126 @@ fun AppDetailScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
-            Row(Modifier.padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                AppIconTile(info, 80.dp)
-                Spacer(Modifier.width(18.dp))
-                Column {
-                    Text(info.cleanName(), style = type.headlineMedium)
-                    Text(info.developerName ?: detail.app.packageName, style = type.bodyMedium, color = colors.primary)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+                TextButton(onClick = { onHelp(HelpTopic.INSTALL) }) { Text("Как установить") }
+            }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Wave(Modifier.fillMaxWidth().height(116.dp))
+                    AppIconTile(info, 88.dp)
                 }
+                Text(info.cleanName(), style = type.headlineMedium, textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() })
+                Text(info.developerName ?: detail.app.packageName, style = type.bodyMedium,
+                    color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             }
         }
-        item {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (detail.sourceId == STORE_ID) {
-                        Text("Обновление VMTIS", style = type.titleMedium)
-                    } else {
-                    Text("Канал обновлений", style = type.titleMedium)
-                    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(colors.surfaceContainer).padding(4.dp)) {
-                        Channel.entries.forEach { channel ->
-                            val selected = detail.selectedChannel == channel
-                            Box(
-                                Modifier.weight(1f)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .background(androidx.compose.animation.animateColorAsState(
-                                        if (selected) colors.primary else colors.surfaceContainer, label = "channel").value)
-                                    .heightIn(min = 48.dp)
-                                    .selectable(selected, enabled = !busy, role = androidx.compose.ui.semantics.Role.Tab) { onChannel(channel) }
-                                    .padding(horizontal = 4.dp, vertical = 11.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    channel.label,
-                                    style = type.labelLarge,
-                                    color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                    }
-                    if (release != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${release.channel.label} · ${release.version}", style = type.titleMedium, modifier = Modifier.weight(1f))
-                            Text("${release.size / (1024 * 1024)} МБ", style = type.bodyMedium, color = colors.onSurfaceVariant)
-                        }
-                    }
-                    if (detail.installed != null && detail.installed.versionCode != release?.versionCode) {
-                        Text("На устройстве · ${detail.installed.versionName}", style = type.bodyMedium, color = colors.onSurfaceVariant)
-                    }
+        if (detail.sourceId != STORE_ID) item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { VmtisSectionLabel("Канал обновлений") }
+                IconButton(onClick = { onHelp(HelpTopic.CHANNELS) }) {
+                    Icon(Icons.AutoMirrored.Outlined.HelpOutline, "Как выбрать канал", tint = colors.onSurfaceVariant, modifier = Modifier.size(21.dp))
+                }
             }
+            ChoiceStrip(Channel.entries.map { it.label }, detail.selectedChannel.ordinal, enabled = !busy) {
+                onChannel(Channel.entries[it])
+            }
+            Text(when {
+                detail.selectedChannel == Channel.STABLE -> "Только стабильные релизы"
+                release != null && release.channel != detail.selectedChannel ->
+                    "Последняя версия вышла в канале ${release.channel.label}"
+                detail.selectedChannel == Channel.BETA -> "Самая свежая версия из Stable и Beta"
+                else -> "Самая свежая версия из Stable, Beta и Dev"
+            }, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 7.dp))
         }
         if (release == null) {
             item {
                 VmtisCard {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = colors.onSurfaceVariant)
-                        Spacer(Modifier.width(10.dp))
+                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.onSurfaceVariant)
+                        Spacer(Modifier.width(14.dp))
                         Column {
                             Text("Нет доступных версий", style = type.titleMedium)
-                            Text("В выбранном диапазоне каналов сборок нет.", style = type.bodySmall, color = colors.onSurfaceVariant)
+                            val next = Channel.entries.firstOrNull { it > detail.selectedChannel && it in detail.app.byChannel }
+                            Text(if (next == null) "Для этого приложения пока нет сборок." else "Доступны тестовые сборки в канале ${next.label}.",
+                                style = type.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
                 }
             }
         } else {
-            when (progress) {
-                is InstallProgress.Downloading -> item {
-                    VmtisDownloadProgress(
-                        fraction = if (progress.totalBytes > 0) progress.bytesRead.toFloat() / progress.totalBytes else 0f,
-                        label = "Загрузка ${progress.bytesRead * 100 / progress.totalBytes.coerceAtLeast(1)}%",
-                    )
-                }
-                else -> Unit
-            }
             item {
-                when (action) {
-                    InstallAction.CANCEL -> VmtisOutlinedButton("Отменить загрузку", onAction, modifier = Modifier.fillMaxWidth())
-                    InstallAction.HANDOFF -> VmtisTonalButton("Ожидание установщика Android…", {}, enabled = false, modifier = Modifier.fillMaxWidth())
-                    InstallAction.INSTALL -> VmtisPrimaryButton(if (detail.installed != null) "Обновить до ${release.version}" else "Установить ${release.version}", onAction, modifier = Modifier.fillMaxWidth())
-                    InstallAction.DOWNLOAD_AND_INSTALL -> VmtisPrimaryButton(if (detail.installed != null) "Обновить до ${release.version}" else "Скачать и установить ${release.version}", onAction, modifier = Modifier.fillMaxWidth())
-                    InstallAction.UNAVAILABLE -> if (detail.installed?.versionCode == release.versionCode) {
-                        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(colors.tertiaryContainer).padding(14.dp),
-                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.CheckCircle, null, tint = colors.onTertiaryContainer, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Установлено", style = type.labelLarge, color = colors.onTertiaryContainer)
+                VmtisCard {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${release.channel.label} · ${release.version}", style = type.titleMedium)
+                                if (detail.installed != null && detail.installed.versionCode != release.versionCode) {
+                                    Text("На устройстве · ${detail.installed.versionName}", style = type.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                            }
+                            Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, release.size),
+                                style = type.bodyMedium, color = colors.onSurfaceVariant)
                         }
-                    } else if ((detail.installed?.versionCode ?: 0) > release.versionCode) {
-                        VmtisTonalButton("Установлена более новая версия", {}, enabled = false, modifier = Modifier.fillMaxWidth())
-                    } else VmtisTonalButton("Требуется Android API ${release.minSdk} или выше", {}, enabled = false, modifier = Modifier.fillMaxWidth())
+                        if (progress is InstallProgress.Downloading) {
+                            VmtisDownloadProgress(
+                                fraction = if (progress.totalBytes > 0) progress.bytesRead.toFloat() / progress.totalBytes else 0f,
+                                label = "Загрузка ${progress.bytesRead * 100 / progress.totalBytes.coerceAtLeast(1)}%",
+                            )
+                        }
+                        if (progress is InstallProgress.HandedOff && action != InstallAction.UNAVAILABLE) {
+                            Text("Android пока не подтвердил установку. Если вы отменили её, можно повторить попытку.",
+                                style = type.bodyMedium, color = colors.onSurfaceVariant)
+                        }
+                        if (progress is InstallProgress.Failed && action != InstallAction.UNAVAILABLE) {
+                            Text(progress.reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                style = type.bodyMedium, color = colors.error)
+                            Row {
+                                if (progress.issue == InstallIssue.INTEGRITY) {
+                                    TextButton(onClick = onRefresh, enabled = !checking) { Text(if (checking) "Проверяем…" else "Обновить каталог") }
+                                }
+                                TextButton(onClick = { onHelp(HelpTopic.INSTALL) }) { Text("Помощь") }
+                            }
+                        }
+                        when (action) {
+                            InstallAction.CANCEL -> VmtisOutlinedButton("Отменить загрузку", onAction, modifier = Modifier.fillMaxWidth())
+                            InstallAction.HANDOFF -> Text((progress as? InstallProgress.Verifying)?.stage ?: "Ожидаем подтверждения Android…", style = type.bodyMedium)
+                            InstallAction.INSTALL, InstallAction.DOWNLOAD_AND_INSTALL -> {
+                                if (!canInstall) {
+                                    Text("Разрешите установку из этого источника в Android. Затем вернитесь сюда и нажмите кнопку ещё раз.",
+                                        style = type.bodyMedium, color = colors.onSurfaceVariant)
+                                }
+                                val label = when {
+                                    !canInstall -> "Разрешить установку"
+                                    progress is InstallProgress.Failed || progress is InstallProgress.HandedOff -> "Повторить установку"
+                                    detail.installed != null -> "Обновить"
+                                    action == InstallAction.INSTALL -> "Установить"
+                                    else -> "Скачать и установить"
+                                }
+                                VmtisPrimaryButton(label, onAction, modifier = Modifier.fillMaxWidth(),
+                                    enabled = !(checking && progress is InstallProgress.Failed))
+                            }
+                            InstallAction.UNAVAILABLE -> {
+                                val installed = detail.installed?.versionCode
+                                val current = installed == release.versionCode
+                                val newer = installed != null && installed > release.versionCode
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val tint = if (current || newer) colors.tertiary else colors.error
+                                    Icon(if (current || newer) Icons.Filled.CheckCircle else Icons.Outlined.Info,
+                                        null, modifier = Modifier.size(20.dp), tint = tint)
+                                    Text(when {
+                                        current -> "Установлено"
+                                        newer -> "Установлена более новая версия"
+                                        else -> "Требуется Android API ${release.minSdk} или выше"
+                                    }, style = type.labelLarge, color = tint)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             release.releaseNotes?.takeIf { it.isNotBlank() }?.let { notes ->
@@ -437,9 +546,8 @@ fun AppDetailScreen(
         }
         info.summary()?.let { description ->
             item {
-                HorizontalDivider(color = colors.outlineVariant)
-                Text("О приложении", style = type.titleLarge, modifier = Modifier.padding(vertical = 12.dp))
-                Text(description, style = type.bodyLarge, color = colors.onSurfaceVariant)
+                Text("О приложении", style = type.titleLarge, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+                Text(description, style = type.bodyLarge, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
             }
         }
     }
@@ -451,7 +559,8 @@ private fun MetaRow(label: String, value: String, mono: Boolean = false) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
         Text(
             value,
-            style = if (mono) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (mono) androidx.compose.ui.text.font.FontFamily.Monospace else null,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(0.6f),
             softWrap = true,
@@ -514,7 +623,7 @@ fun AddSourceSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VmtisOutlinedButton("Отмена", onDismiss, modifier = Modifier.weight(1f))
                 if (state.preview is SourcePreview.Valid) {
-                    VmtisPrimaryButton("Добавить", { onConfirm(state.preview as SourcePreview.Valid) }, modifier = Modifier.weight(1f))
+                    VmtisPrimaryButton("Добавить", { onConfirm(state.preview) }, modifier = Modifier.weight(1f))
                 } else {
                     VmtisTonalButton(
                         if (state.previewLoading) "Проверяем…" else "Проверить",
@@ -528,7 +637,6 @@ fun AddSourceSheet(
     }
 }
 
-
 @Composable
 fun RiskScreen(onExit: () -> Unit, onAccept: () -> Unit) {
     val type = MaterialTheme.typography
@@ -539,6 +647,7 @@ fun RiskScreen(onExit: () -> Unit, onAccept: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     VmtisMark(44.dp)
                     Text("VMT Insider", style = type.titleLarge)
+                    Wave(Modifier.weight(1f).height(58.dp))
                 }
             }
             item { Text("Отказ от ответственности", style = type.headlineLarge) }

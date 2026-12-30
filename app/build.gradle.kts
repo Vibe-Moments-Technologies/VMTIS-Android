@@ -12,12 +12,12 @@ val appVersion = Properties().apply {
 
 android {
     namespace = "ru.vibemoments.vmtis"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "ru.vibemoments.vmtis"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 37
         versionCode = appVersion.getProperty("VERSION_CODE").toInt()
         versionName = appVersion.getProperty("VERSION_NAME")
     }
@@ -40,7 +40,7 @@ kotlin {
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

@@ -51,7 +51,7 @@ class SourcesRepository(private val context: Context) {
      */
     suspend fun preview(urlRaw: String): SourcePreview {
         val normalized = normalizeUserSourceUrl(urlRaw)
-            .getOrElse { return SourcePreview.Invalid(it.message ?: "Некорректная ссылка") }
+            .getOrElse { return SourcePreview.Invalid("Проверьте адрес. Нужна публичная HTTPS-ссылка без логина и пароля.") }
         val fetched = FeedClient().fetch(normalized)
         return if (fetched.isSuccess) {
             SourcePreview.Valid(normalized, fetched.source!!, fetched.skippedEntries)
@@ -111,7 +111,7 @@ class SourcesRepository(private val context: Context) {
 
     /** Current snapshot of subscriptions (single read). */
     suspend fun subscriptionsSnapshot(): List<Subscription> =
-        runCatching { decodeSubscriptions(context.userSourcesData.data.first()[SUBSCRIPTIONS_KEY]) }.getOrDefault(emptyList())
+        decodeSubscriptions(context.userSourcesData.data.first()[SUBSCRIPTIONS_KEY])
 
     @Serializable
     private data class SourceList(val items: List<UserSource> = emptyList())
@@ -158,16 +158,15 @@ fun normalizeUserSourceUrl(raw: String): Result<String> = runCatching {
     require(uri.userInfo == null) { "Ссылки с логином и паролем запрещены" }
     require(!isLocalOrPrivateHost(host)) { "Локальные и приватные адреса запрещены" }
     val portPart = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
-    val pathPart = if (uri.path.isNullOrBlank()) "/" else uri.path
-    val queryPart = if (uri.query.isNullOrBlank()) "" else "?${uri.query}"
-    val fragmentPart = if (uri.fragment.isNullOrBlank()) "" else "#${uri.fragment}"
-    "https://$host$portPart$pathPart$queryPart$fragmentPart"
+    val pathPart = if (uri.rawPath.isNullOrBlank()) "/" else uri.rawPath
+    val queryPart = if (uri.rawQuery.isNullOrBlank()) "" else "?${uri.rawQuery}"
+    require(uri.rawFragment == null) { "Уберите часть ссылки после символа #." }
+    "https://$host$portPart$pathPart$queryPart"
 }
 
 /**
  * True for loopback, link-local, private ranges, and local-name conventions.
- * Applied to the literal host without DNS resolution: a public DNS name that later
- * resolves into a private range is out of MVP scope and noted in project memory.
+ * The network client also checks resolved addresses before connecting.
  */
 fun isLocalOrPrivateHost(hostLower: String): Boolean {
     if (hostLower == "localhost" || hostLower.endsWith(".localhost")) return true

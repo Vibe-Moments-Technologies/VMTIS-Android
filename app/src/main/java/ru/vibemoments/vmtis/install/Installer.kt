@@ -3,50 +3,70 @@ package ru.vibemoments.vmtis.install
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.Call
 import ru.vibemoments.vmtis.catalog.AndroidRelease
+import ru.vibemoments.vmtis.catalog.publicHttps
+import ru.vibemoments.vmtis.catalog.requirePublicHttps
+import ru.vibemoments.vmtis.core.InstallIssue
+import ru.vibemoments.vmtis.core.InstallProgress.Failed
+import ru.vibemoments.vmtis.core.InstalledApp
+import ru.vibemoments.vmtis.core.PackageStateReader
 import java.io.File
-import java.io.InputStream
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLException
 
 /** Reads installed package state. */
-class AndroidPackageStateReader(private val context: Context) : ru.vibemoments.vmtis.core.PackageStateReader {
+class AndroidPackageStateReader(private val context: Context) : PackageStateReader {
     private val pm: PackageManager get() = context.packageManager
 
-    override suspend fun installed(packageName: String): ru.vibemoments.vmtis.core.InstalledApp? = read(packageName)
+    override suspend fun installed(packageName: String): InstalledApp? =
+        installedSubset(listOf(packageName))[packageName]
 
-    override suspend fun installedSubset(packageNames: Collection<String>): Map<String, ru.vibemoments.vmtis.core.InstalledApp> =
-        packageNames.mapNotNull { pkg -> read(pkg)?.let { pkg to it } }.toMap()
-
-    /** Synchronous read for UI action derivation (PackageManager query is fast). */
-    fun installedVersionCode(packageName: String): Long? = read(packageName)?.versionCode
-
-    private fun read(packageName: String): ru.vibemoments.vmtis.core.InstalledApp? = runCatching {
-        val info: PackageInfo = if (android.os.Build.VERSION.SDK_INT >= 33) {
-            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(packageName, 0)
-        }
-        toInstalled(info)
-    }.getOrElse { e ->
-        // Fallback: some API 37 builds reject getPackageInfo for visible packages; scan installed list.
-        val fromList = runCatching {
-            val list = if (android.os.Build.VERSION.SDK_INT >= 33) {
-                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getInstalledPackages(0)
+    override suspend fun installedSubset(packageNames: Collection<String>): Map<String, InstalledApp> =
+        withContext(Dispatchers.IO) {
+            // Some API 37 builds reject direct lookups for visible packages.
+            // Scan the visible list at most once per refresh, even on an empty phone.
+            val requested = packageNames.toSet()
+            val fallback by lazy(LazyThreadSafetyMode.NONE) {
+                try {
+                    val list = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getInstalledPackages(0)
+                    }
+                    list.filter { it.packageName in requested }.associateBy { it.packageName }
+                } catch (_: Exception) {
+                    emptyMap()
+                }
             }
-            list.firstOrNull { it.packageName == packageName }?.let { toInstalled(it) }
-        }.getOrNull()
-        fromList
-    }
+            requested.mapNotNull { name ->
+                val info = try {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        pm.getPackageInfo(name, PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(name, 0)
+                    }
+                } catch (_: Exception) {
+                    fallback[name]
+                }
+                info?.let { name to toInstalled(it) }
+            }.toMap()
+        }
 
-    private fun toInstalled(info: PackageInfo): ru.vibemoments.vmtis.core.InstalledApp {
+    private fun toInstalled(info: PackageInfo): InstalledApp {
         val appInfo = info.applicationInfo
-        return ru.vibemoments.vmtis.core.InstalledApp(
+        return InstalledApp(
             packageName = info.packageName,
             versionName = info.versionName ?: "",
             versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong(),
@@ -55,64 +75,103 @@ class AndroidPackageStateReader(private val context: Context) : ru.vibemoments.v
     }
 }
 
-/**
- * Streams an APK to private app storage while computing SHA-256 and byte count.
- * Every redirect hop is validated (HTTPS, no credentials, max 4 hops).
- */
+internal class InstallFailure(override val message: String, val issue: InstallIssue = InstallIssue.NETWORK) : IOException(message)
+
+internal const val NO_SPACE = "Недостаточно места. Очистите загрузки в разделе «Другое» и повторите попытку."
+
+internal fun installError(e: Exception): Failed = when {
+    e is InstallFailure -> Failed(e.message, e.issue)
+    e is SSLException -> Failed("Не удалось проверить защищённое соединение. Проверьте дату и время на устройстве.", InstallIssue.NETWORK)
+    e is SocketTimeoutException -> Failed("Сервер долго не отвечает. Проверьте интернет и повторите загрузку.", InstallIssue.NETWORK)
+    e is UnknownHostException || e is java.net.ConnectException -> Failed("Не удалось связаться с сервером. Проверьте подключение к интернету.", InstallIssue.NETWORK)
+    e is IOException && e.message?.contains("ENOSPC") == true -> Failed(NO_SPACE, InstallIssue.STORAGE)
+    e is IOException -> Failed("Не удалось загрузить или сохранить APK. Проверьте подключение и свободное место.")
+    else -> Failed("Не удалось подготовить установку. Обновите каталог и попробуйте ещё раз.")
+}
+
+internal fun checkApk(ok: Boolean, reason: String, issue: InstallIssue = InstallIssue.INTEGRITY) {
+    if (!ok) throw InstallFailure(reason, issue)
+}
+
+/** Downloads into a private temporary file owned by the caller. */
 class ApkDownloader(
-    private val context: Context,
     private val client: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
-        .callTimeout(0, TimeUnit.SECONDS)
+        .publicHttps()
+        .callTimeout(10, TimeUnit.MINUTES)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
         .build(),
 ) {
     data class Result(val file: File, val sha256: String, val bytes: Long)
 
-    fun download(
+    suspend fun download(
         release: AndroidRelease,
-        onProgress: (read: Long, total: Long, call: okhttp3.Call) -> Unit,
-    ): Result {
+        target: File,
+        onProgress: (Long) -> Unit,
+    ): Result = suspendCancellableCoroutine { continuation ->
+        // A cancelled job must interrupt connect and read, even before the first byte.
+        val active = AtomicReference<Call>()
+        continuation.invokeOnCancellation { active.get()?.cancel() }
+        continuation.resumeWith(runCatching {
+            stream(release, target, onProgress) { call ->
+                active.set(call)
+                if (!continuation.isActive) call.cancel()
+            }
+        })
+    }
+
+    private fun stream(release: AndroidRelease, target: File, onProgress: (Long) -> Unit, onCall: (Call) -> Unit): Result {
         var currentUrl = release.downloadUrl
         repeat(MAX_REDIRECTS + 1) { hop ->
-            requireHttps(currentUrl)
+            try {
+                requirePublicHttps(currentUrl)
+            } catch (_: IllegalArgumentException) {
+                throw InstallFailure("Небезопасный адрес APK. Обновите каталог.", InstallIssue.INTEGRITY)
+            }
             val request = okhttp3.Request.Builder().url(currentUrl).build()
             val call = client.newCall(request)
+            onCall(call)
             call.execute().use { response ->
                 if (response.code in REDIRECT_CODES) {
-                    require(hop < MAX_REDIRECTS) { "Слишком много перенаправлений при загрузке APK" }
-                    val location = response.header("Location") ?: error("Редирект без Location")
-                    currentUrl = URI(currentUrl).resolve(location).toString()
+                    checkApk(hop < MAX_REDIRECTS, "Слишком много перенаправлений. Обновите каталог.")
+                    val location = response.header("Location") ?: throw InstallFailure("Ссылка на APK недоступна. Обновите каталог.")
+                    currentUrl = try {
+                        URI(currentUrl).resolve(location).toString()
+                    } catch (_: IllegalArgumentException) {
+                        throw InstallFailure("Некорректная ссылка на APK. Обновите каталог.", InstallIssue.INTEGRITY)
+                    }
                     return@use
                 }
-                require(response.isSuccessful) { "HTTP ${response.code}" }
-                val body = response.body ?: error("Пустой ответ при загрузке APK")
+                if (response.code != 200) throw InstallFailure(when (response.code) {
+                    404, 410 -> "Эта сборка больше недоступна. Обновите каталог."
+                    429 -> "Слишком много запросов. Повторите загрузку через несколько минут."
+                    else -> "Сервер не отдал APK (HTTP ${response.code}). Повторите загрузку позже."
+                })
+                val body = response.body
                 val declared = body.contentLength()
-                if (declared > 0 && declared != release.size) {
-                    error("Размер сервера ($declared) не совпадает с заявленным (${release.size})")
-                }
-                val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
-                val target = File(dir, "partial-${release.packageName}-${release.versionCode}.apk")
-                if (target.exists()) target.delete()
+                checkApk(declared == -1L || declared == release.size, SIZE_MISMATCH)
                 val digest = MessageDigest.getInstance("SHA-256")
                 var total = 0L
+                var previousPercent = -1L
                 target.outputStream().buffered().use { out ->
-                    body.byteStream().use { input: InputStream ->
+                    body.byteStream().use { input ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
                             val read = input.read(buffer)
                             if (read == -1) break
                             total += read
-                            require(total <= release.size) { "Файл превышает заявленный размер" }
+                            checkApk(total <= release.size, SIZE_MISMATCH)
                             digest.update(buffer, 0, read)
                             out.write(buffer, 0, read)
-                            onProgress(total, release.size, call)
+                            val percent = total * 100 / release.size
+                            if (previousPercent != percent) {
+                                previousPercent = percent
+                                onProgress(total)
+                            }
                         }
                     }
                 }
-                require(total == release.size) { "Скачано $total байт, ожидалось ${release.size}" }
+                checkApk(total == release.size, SIZE_MISMATCH)
                 val hex = digest.digest().joinToString("") { "%02x".format(it) }
                 return Result(target, hex, total)
             }
@@ -120,18 +179,13 @@ class ApkDownloader(
         error("Слишком много перенаправлений при загрузке APK")
     }
 
-    private fun requireHttps(raw: String) {
-        val uri = URI(raw)
-        require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.userInfo == null) {
-            "Разрешены только HTTPS-ссылки без логина и пароля"
-        }
-    }
-
     private companion object {
         const val MAX_REDIRECTS = 4
         val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 }
+
+private const val SIZE_MISMATCH = "Размер APK отличается от указанного в каталоге. Установка остановлена. Обновите каталог."
 
 /** Reads real metadata from a downloaded APK: package name, versionName, versionCode, minSdk, signer. */
 class ApkMetadataInspector(private val context: Context) {
@@ -142,6 +196,7 @@ class ApkMetadataInspector(private val context: Context) {
         val versionCode: Long,
         val minSdk: Int?,
         val signerSha256: List<String>,
+        internal val matchesInstalledSigner: Boolean = false,
     )
 
     fun inspect(file: File): ApkFacts {
@@ -154,20 +209,41 @@ class ApkMetadataInspector(private val context: Context) {
         } else {
             @Suppress("DEPRECATION")
             pm.getPackageArchiveInfo(file.absolutePath, if (android.os.Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
-        } ?: error("Не удалось прочитать APK")
-        val si = if (android.os.Build.VERSION.SDK_INT >= 28) info.signingInfo else null
+        } ?: throw InstallFailure("Не удалось прочитать APK. Обновите каталог и повторите загрузку.", InstallIssue.INTEGRITY)
+        val apkSigners = if (android.os.Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else null
         @Suppress("DEPRECATION")
-        val signers = (si?.apkContentsSigners ?: info.signatures)?.map { certSha256(it.toByteArray()) } ?: emptyList()
-        val minSdk = if (android.os.Build.VERSION.SDK_INT >= 24) info.applicationInfo?.minSdkVersion else null
-        require(signers.isNotEmpty()) { "Не удалось проверить подпись APK" }
-        require((minSdk ?: 1) <= android.os.Build.VERSION.SDK_INT) { "Для приложения нужен Android API $minSdk или выше" }
+        val signers = (apkSigners ?: info.signatures)?.map { certSha256(it.toByteArray()) } ?: emptyList()
+        val minSdk = info.applicationInfo?.minSdkVersion
+            ?: throw InstallFailure("Не удалось проверить требования APK к версии Android.", InstallIssue.INTEGRITY)
+        checkApk(signers.isNotEmpty(), "Не удалось проверить подпись APK. Установка остановлена.")
+        checkApk(minSdk <= android.os.Build.VERSION.SDK_INT, "Для приложения нужен Android API $minSdk или выше.", InstallIssue.INCOMPATIBLE)
         java.util.zip.ZipFile(file).use { apk ->
-            val abis = apk.entries().asSequence().map { it.name }
+            var nativeCode = false
+            val supported = apk.entries().asSequence().map { it.name }
                 .filter { it.startsWith("lib/") && it.endsWith(".so") && it.count { c -> c == '/' } == 2 }
-                .map { it.split('/')[1] }.toSet()
-            require(abis.isEmpty() || android.os.Build.SUPPORTED_ABIS.any { it in abis }) {
-                "Сборка не поддерживает процессор устройства. Доступны версии для ${abis.joinToString()}"
-            }
+                .any {
+                    nativeCode = true
+                    it.substringAfter('/').substringBefore('/') in android.os.Build.SUPPORTED_ABIS
+                }
+            checkApk(!nativeCode || supported, "Сборка не поддерживает процессор устройства. Выберите другой канал.", InstallIssue.INCOMPATIBLE)
+        }
+        // Check the installed signer before showing Android's installer. A rotated
+        // single signer is allowed only if Android reports the predecessor in the APK.
+        val installed = try {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(info.packageName, if (android.os.Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+        if (installed != null) {
+            val existing = if (android.os.Build.VERSION.SDK_INT >= 28) installed.signingInfo?.apkContentsSigners else null
+            @Suppress("DEPRECATION")
+            val current = (existing ?: installed.signatures).orEmpty().toSet()
+            val history = if (android.os.Build.VERSION.SDK_INT >= 28) info.signingInfo?.signingCertificateHistory else null
+            @Suppress("DEPRECATION")
+            val matches = current.isNotEmpty() && (current == (apkSigners ?: info.signatures).orEmpty().toSet() ||
+                (signers.size == 1 && current.size == 1 && current.first() in history.orEmpty()))
+            checkApk(matches, "Подпись обновления не совпадает с подписью установленного приложения. Запросите совместимую сборку у разработчика.", InstallIssue.INCOMPATIBLE)
         }
         return ApkFacts(
             packageName = info.packageName,
@@ -175,6 +251,7 @@ class ApkMetadataInspector(private val context: Context) {
             versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong(),
             minSdk = minSdk,
             signerSha256 = signers,
+            matchesInstalledSigner = installed != null,
         )
     }
 
@@ -186,21 +263,26 @@ class ApkMetadataInspector(private val context: Context) {
 class ApkVerifier(private val inspector: ApkMetadataInspector) {
 
     fun verify(download: ApkDownloader.Result, release: AndroidRelease): ApkMetadataInspector.ApkFacts {
-        require(download.bytes == release.size) { "Размер не совпадает" }
-        require(download.sha256.equals(release.sha256, ignoreCase = true)) { "SHA-256 не совпадает" }
+        checkDownload(download, release)
         val facts = inspector.inspect(download.file)
-        require(facts.packageName == release.packageName) { "packageName в APK не совпадает с фидом" }
-        require(facts.versionCode == release.versionCode) { "versionCode в APK не совпадает с фидом" }
-        require(facts.versionName == release.version) { "versionName в APK не совпадает с фидом" }
-        release.minSdk?.let { claimed -> facts.minSdk?.let { actual -> require(actual == claimed) { "minSdk в APK не совпадает" } } }
-        val claimedSigner = release.signingCertificateSha256
-        if (claimedSigner != null) {
-            require(facts.signerSha256.any { it.equals(claimedSigner, ignoreCase = true) }) {
-                "Сертификат подписи APK не совпадает с заявленным в фиде"
-            }
-        }
+        checkMetadata(facts, release)
         return facts
     }
+}
 
-    fun trustIsUnverified(release: AndroidRelease): Boolean = release.signingCertificateSha256 == null
+internal fun checkDownload(download: ApkDownloader.Result, release: AndroidRelease) {
+    checkApk(download.bytes == release.size, SIZE_MISMATCH)
+    checkApk(download.sha256.equals(release.sha256, ignoreCase = true),
+        "Не совпала контрольная сумма APK. Установка остановлена. Обновите каталог.")
+}
+
+internal fun checkMetadata(facts: ApkMetadataInspector.ApkFacts, release: AndroidRelease) {
+    checkApk(facts.packageName == release.packageName, "Получен APK другого приложения. Установка остановлена.")
+    checkApk(facts.versionCode == release.versionCode && facts.versionName == release.version,
+        "Версия APK отличается от указанной. Обновите каталог.")
+    checkApk(release.minSdk == null || facts.minSdk == release.minSdk, "Требования APK к Android не совпадают с каталогом.")
+    release.signingCertificateSha256?.let { expected ->
+        checkApk(facts.signerSha256.singleOrNull().equals(expected, ignoreCase = true),
+            "Сертификат APK не совпадает с указанным в каталоге. Установка остановлена.")
+    }
 }

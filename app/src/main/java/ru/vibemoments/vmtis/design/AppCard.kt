@@ -105,8 +105,7 @@ fun VmtisAppCard(row: AppRowUi, onOpen: () -> Unit) {
                         color = colors.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 if (row.installed != null) {
-                    val update = row.status == UpdateStatus.UPDATE_AVAILABLE &&
-                        (row.release?.minSdk ?: 1) <= android.os.Build.VERSION.SDK_INT
+                    val update = row.status == UpdateStatus.UPDATE_AVAILABLE
                     val tint = if (update) colors.primary else colors.tertiary
                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (update) Icons.Filled.Update else Icons.Filled.CheckCircle, null, Modifier.size(16.dp), tint)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.vibemoments.vmtis.VmtisApplication
@@ -31,6 +32,7 @@ import ru.vibemoments.vmtis.sources.UserSource
 import ru.vibemoments.vmtis.install.PackageAddedObserver
 import ru.vibemoments.vmtis.updates.UpdateCandidate
 import ru.vibemoments.vmtis.updates.UpdateWorker
+import ru.vibemoments.vmtis.updates.canClearUpdates
 import ru.vibemoments.vmtis.updates.hasFreshFeeds
 
 /** One catalog entry: one app, one selected channel, one install action. */
@@ -42,8 +44,6 @@ data class AppRowUi(
     val release: AndroidRelease?,
     val installed: InstalledApp?,
     val status: UpdateStatus?,
-    /** Installed version of the same package from another channel, if any. */
-    val installedOther: AndroidRelease? = null,
 )
 
 /** Trust disclosure for a first install without an independently trusted signer. */
@@ -57,6 +57,7 @@ data class AppSettings(
     val darkTheme: Boolean? = null, // null = follow system
     val backgroundChecks: Boolean = true,
     val notifications: Boolean = true,
+    val removeInstalledApks: Boolean = false,
 )
 
 data class UiState(
@@ -75,7 +76,7 @@ data class UiState(
     val previewLoading: Boolean = false,
     val message: String? = null,
     val installProgress: Map<String, InstallProgress> = emptyMap(),
-    val cachedKeys: Set<String> = emptySet(),
+    val cachedFiles: Map<String, Long> = emptyMap(),
     val activeKey: String? = null,
     val trustPrompt: TrustPrompt? = null,
     val selectedApp: AppDetail? = null,
@@ -111,14 +112,19 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
     private val _state = MutableStateFlow(UiState(settings = loadSettings()))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private val catalogLock = Mutex()
+    private val repository = container.catalogRepository
+    private val pendingChannels = mutableMapOf<String, Channel>()
     private var foreground = false
     private val packageObserver = PackageAddedObserver(context, viewModelScope) { refreshInstalledState() }
 
     init {
         viewModelScope.launch {
             coordinator.state.collect { s ->
-                _state.update { it.copy(installProgress = s.progress, cachedKeys = s.cachedKeys, activeKey = s.activeKey) }
+                _state.update { it.copy(installProgress = s.progress, cachedFiles = s.cachedFiles, activeKey = s.activeKey) }
             }
+        }
+        viewModelScope.launch {
+            repository.latest.filterNotNull().collect { applyCatalog(it) }
         }
         refreshOfficial()
 
@@ -139,6 +145,7 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
         _state.update { it.copy(canInstall = context.packageManager.canRequestPackageInstalls(),
             canNotify = manager?.areNotificationsEnabled() == true &&
                 manager.getNotificationChannel(UpdateWorker.CHANNEL_ID)?.importance != android.app.NotificationManager.IMPORTANCE_NONE) }
+        viewModelScope.launch { coordinator.refreshCache(_state.value.settings.removeInstalledApks) }
         if (!_state.value.updatesChecking) viewModelScope.launch { applyCatalog() }
     }
 
@@ -150,8 +157,8 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
             updatesChecked = true, updatesError = message, message = message) }
     }
 
-    private suspend fun applyCatalog(newCatalog: OfficialCatalogState? = null, fetched: Boolean = false) = catalogLock.withLock {
-        val loaded = newCatalog ?: _state.value.official
+    private suspend fun applyCatalog(newCatalog: OfficialCatalogState? = null) = catalogLock.withLock {
+        val loaded = repository.latest.value ?: newCatalog ?: _state.value.official
         val (rows, result) = try {
             withContext(Dispatchers.IO) {
                 val channels = loadChannelPrefs()
@@ -168,15 +175,17 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
             if (!loaded.loading) checkFailed()
             return@withLock
         }
-        if (fetched && loaded.hasFreshFeeds() && result.error == null) {
-            prefs.edit { putLong(UpdateWorker.LAST_CHECK, System.currentTimeMillis()) }
-        }
+        // A worker may have finished while PackageManager or DataStore was being read.
+        val latest = repository.latest.value
+        if (latest != null && loaded !== latest) return@withLock
+        val complete = loaded === latest && loaded.hasFreshFeeds() && result.error == null
+        if (complete && newCatalog === loaded) prefs.edit { putLong(UpdateWorker.LAST_CHECK, loaded.checkedAt) }
         val lastCheck = prefs.getLong(UpdateWorker.LAST_CHECK, 0L)
-        if (loaded.hasFreshFeeds() && result.error == null && result.candidates.isEmpty()) UpdateWorker.clear(context)
+        if (loaded.canClearUpdates(repository.latest.value, result)) UpdateWorker.clear(context)
         _state.update { old ->
             val detail = old.selectedApp?.let { d ->
                 rows.find { it.sourceId == d.sourceId && it.app.packageName == d.app.packageName }?.let {
-                    d.copy(app = it.app, installed = it.installed, selectedChannel = it.selectedChannel, release = it.release)
+                    d.copy(app = it.app, installed = it.installed, selectedChannel = it.selectedChannel, release = it.release).withPendingChannel()
                 }
             }
             val checking = if (newCatalog == null) old.updatesChecking else loaded.loading
@@ -189,9 +198,11 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
         darkTheme = if (prefs.contains("dark_theme")) prefs.getInt("dark_theme", -1).let { if (it == -1) null else it == 1 } else null,
         backgroundChecks = prefs.getBoolean("background_checks", true),
         notifications = prefs.getBoolean("notifications", true),
+        removeInstalledApks = prefs.getBoolean("remove_installed_apks", false),
     )
 
     fun setTheme(value: Boolean?) {
+        if (value == _state.value.settings.darkTheme) return
         prefs.edit { putInt("dark_theme", when (value) { null -> -1; true -> 1; false -> 0 }) }
         _state.update { it.copy(settings = it.settings.copy(darkTheme = value)) }
     }
@@ -207,6 +218,12 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
         if (!enabled) UpdateWorker.clear(context)
         prefs.edit { putBoolean("notifications", enabled) }
         _state.update { it.copy(settings = it.settings.copy(notifications = enabled)) }
+    }
+
+    fun setRemoveInstalledApks(enabled: Boolean) {
+        prefs.edit { putBoolean("remove_installed_apks", enabled) }
+        _state.update { it.copy(settings = it.settings.copy(removeInstalledApks = enabled)) }
+        if (enabled) viewModelScope.launch { coordinator.refreshCache(true) }
     }
 
     fun clearDownloadCache() {
@@ -236,9 +253,8 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
         if (_state.value.updatesChecking) return
         _state.update { it.copy(updatesChecking = true, official = it.official.copy(loading = true)) }
         viewModelScope.launch {
-            val repository = container.catalogRepository
             val loaded = try {
-                if (_state.value.officialRows.isEmpty()) {
+                if (_state.value.officialRows.isEmpty() && repository.latest.value == null) {
                     withContext(Dispatchers.IO) { repository.cached() }?.let { applyCatalog(it) }
                 }
                 repository.load(force)
@@ -248,7 +264,6 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
                 checkFailed()
                 return@launch
             }
-            applyCatalog(loaded, fetched = true)
             repository.refreshIcons(loaded)
         }
     }
@@ -263,33 +278,42 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
         return apps.map { app ->
             val key = "$sourceId:${app.packageName}"
             val channel = channelPrefs[key] ?: Channel.STABLE
-            val release = app.latestAllowedBy(channel)
+            val release = app.latestAllowedBy(channel, android.os.Build.VERSION.SDK_INT)
             val inst = installed[app.packageName]
-            val installedOther = inst?.let { i ->
-                app.byChannel.values.firstOrNull { it.versionCode == i.versionCode }
-            }
-            AppRowUi(app, sourceId, sourceName, channel, release, inst, release?.let { updateStatusFor(inst, it) }, installedOther)
+            AppRowUi(app, sourceId, sourceName, channel, release, inst, release?.let { updateStatusFor(inst, it) })
         }
     }
 
     private suspend fun loadChannelPrefs(): Map<String, Channel> =
         container.sourcesRepository.subscriptionsSnapshot().associate { "${it.sourceId}:${it.packageName}" to it.channel }
 
-    fun openApp(detail: AppDetail) = _state.update { it.copy(selectedApp = detail) }
+    private fun AppDetail.withPendingChannel(): AppDetail {
+        val choice = pendingChannels["$sourceId:${app.packageName}"] ?: return this
+        return copy(selectedChannel = choice, release = app.latestAllowedBy(choice, android.os.Build.VERSION.SDK_INT))
+    }
+
+    fun openApp(detail: AppDetail) = _state.update { it.copy(selectedApp = detail.withPendingChannel()) }
     fun closeApp() = _state.update { it.copy(selectedApp = null) }
 
     fun selectChannel(channel: Channel) {
         val current = _state.value.selectedApp ?: return
         if (current.selectedChannel == channel) return
-        if (_state.value.activeKey?.startsWith("${current.sourceId}:${current.app.packageName}:") == true) return
+        val key = "${current.sourceId}:${current.app.packageName}"
+        if (_state.value.activeKey?.startsWith("$key:") == true) return
+        pendingChannels[key] = channel
+        _state.update { it.copy(selectedApp = current.withPendingChannel()) }
         viewModelScope.launch {
-            try {
-                container.sourcesRepository.subscribe(current.sourceId, current.app.packageName, channel)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                showMessage("Не удалось сохранить канал. Проверьте свободное место и повторите попытку.")
-                return@launch
+            catalogLock.withLock {
+                if (pendingChannels[key] != channel) return@launch
+                try {
+                    container.sourcesRepository.subscribe(current.sourceId, current.app.packageName, channel)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    showMessage("Не удалось сохранить канал. Проверьте свободное место и повторите попытку.")
+                }
+                if (pendingChannels[key] != channel) return@launch
+                pendingChannels.remove(key)
             }
             applyCatalog()
         }
@@ -304,7 +328,7 @@ class StoreViewModel(private val context: VmtisApplication) : ViewModel() {
         if ((release.minSdk ?: 1) > android.os.Build.VERSION.SDK_INT) return InstallAction.UNAVAILABLE
         if (status == UpdateStatus.UP_TO_DATE) return InstallAction.UNAVAILABLE
         if (status == UpdateStatus.DOWNGRADE_OR_SAME_FAMILY) return InstallAction.UNAVAILABLE
-        return if (_state.value.cachedKeys.contains(coordinator.cacheKey(release))) InstallAction.INSTALL else InstallAction.DOWNLOAD_AND_INSTALL
+        return if (_state.value.cachedFiles.contains(coordinator.cacheKey(release))) InstallAction.INSTALL else InstallAction.DOWNLOAD_AND_INSTALL
     }
 
     fun startOrCancel(sourceId: String, release: AndroidRelease) {

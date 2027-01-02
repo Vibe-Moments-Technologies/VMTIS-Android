@@ -33,21 +33,9 @@ class AndroidPackageStateReader(private val context: Context) : PackageStateRead
 
     override suspend fun installedSubset(packageNames: Collection<String>): Map<String, InstalledApp> =
         withContext(Dispatchers.IO) {
-            // Some API 37 builds reject direct lookups for visible packages.
-            // Scan the visible list at most once per refresh, even on an empty phone.
             val requested = packageNames.toSet()
             val fallback by lazy(LazyThreadSafetyMode.NONE) {
-                try {
-                    val list = if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        pm.getInstalledPackages(0)
-                    }
-                    list.filter { it.packageName in requested }.associateBy { it.packageName }
-                } catch (_: Exception) {
-                    emptyMap()
-                }
+                if (android.os.Build.VERSION.SDK_INT >= 37) visiblePackages(requested) else emptyMap()
             }
             requested.mapNotNull { name ->
                 val info = try {
@@ -57,12 +45,21 @@ class AndroidPackageStateReader(private val context: Context) : PackageStateRead
                         @Suppress("DEPRECATION")
                         pm.getPackageInfo(name, 0)
                     }
-                } catch (_: Exception) {
+                } catch (_: PackageManager.NameNotFoundException) {
                     fallback[name]
+                } catch (e: RuntimeException) {
+                    fallback[name] ?: throw e
                 }
                 info?.let { name to toInstalled(it) }
             }.toMap()
         }
+
+    // Some API 37 builds reject direct lookups. Only the visible subset declared in <queries> is needed.
+    @androidx.annotation.RequiresApi(37)
+    @android.annotation.SuppressLint("QueryPermissionsNeeded")
+    private fun visiblePackages(requested: Set<String>): Map<String, PackageInfo> =
+        pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
+            .filter { it.packageName in requested }.associateBy { it.packageName }
 
     private fun toInstalled(info: PackageInfo): InstalledApp {
         val appInfo = info.applicationInfo

@@ -70,8 +70,8 @@ data class GroupedApp(
     val byChannel: Map<Channel, AndroidRelease>,
 ) {
     val displayName: String get() = byChannel.values.first().name
-    fun latestAllowedBy(channel: Channel): AndroidRelease? = byChannel.values
-        .filter { it.channel.ordinal <= channel.ordinal }
+    fun latestAllowedBy(channel: Channel, deviceApi: Int = Int.MAX_VALUE): AndroidRelease? = byChannel.values
+        .filter { it.channel <= channel && (it.minSdk ?: 1) <= deviceApi }
         .maxByOrNull { it.versionCode }
 }
 

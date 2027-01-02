@@ -227,6 +227,7 @@ private fun VmtisRoot() {
                                             }
                                         },
                                         onClearCache = { clearDownloads = true },
+                                        onRemoveInstalled = viewModel::setRemoveInstalledApks,
                                         onHelp = { help(null) },
                                         onMessage = viewModel::showMessage,
                                     )

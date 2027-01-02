@@ -52,7 +52,9 @@ adb logcat
 
 ## GitHub Actions
 
-Workflow `.github/workflows/android.yml` запускается для pull request в `main`, push в `main` и вручную через **Actions → Android CI → Run workflow**. Он устанавливает JDK 17, Android SDK 37.2, собирает debug APK через Gradle wrapper и прикладывает его как артефакт `vmtis-debug-apk` на 14 дней.
+Workflow `.github/workflows/android.yml` запускается для pull request в `main`, push в `main` и вручную через **Actions → Android CI → Run workflow**. Он устанавливает JDK 17 и Android SDK 37.2, запускает модульные тесты и Android Lint и собирает debug APK. После успешной проверки артефакт `vmtis-debug-apk` доступен 14 дней.
+
+Для локальной проверки в PowerShell выполните `.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`.
 
 Подписанный APK собирается локально через `tools/release.ps1`. При публикации стабильного релиза GitHub Actions проверяет APK и обновляет [фид магазина](docs/SELF_UPDATE.md). Храните ключ и пароли вне Git.
 

@@ -20,6 +20,7 @@ import org.junit.rules.TemporaryFolder
 import ru.vibemoments.vmtis.catalog.AndroidRelease
 import ru.vibemoments.vmtis.catalog.Channel
 import ru.vibemoments.vmtis.core.InstallIssue
+import ru.vibemoments.vmtis.core.InstalledApp
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
@@ -27,6 +28,30 @@ import java.util.concurrent.TimeUnit
 
 class InstallerTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun missingSignerForKnownUpdateCannotBecomeFirstInstall() {
+        val installed = InstalledApp("org.example.app", "old", 1L)
+        assertTrue(needsFirstInstallConsent(null, false))
+        assertFalse(needsFirstInstallConsent(installed, true))
+        assertIntegrityFailure { needsFirstInstallConsent(installed, false) }
+    }
+
+    @Test fun startupCleansOnlyAbandonedDownloadsAndCountsBytes() {
+        val partial = folder.newFile("partial-123.apk").apply { writeText("unfinished") }
+        val cached = folder.newFile("org.example.app-42-abcdef123456.apk").apply { writeText("abc") }
+        val other = folder.newFile("partial-backup.apk")
+        assertEquals(mapOf(cached.name to 3L), scanDownloads(folder.root))
+        assertTrue(!partial.exists() && other.exists() && cached.exists())
+    }
+
+    @Test fun automaticCleanupRequiresMatchingPackageAndInstalledCode() {
+        val installed = InstalledApp("org.example.app", "installed", 3000000001L)
+        val files = listOf("org.example.app-3000000001", "org.example.app-3000000002", "org.example.other-3000000001")
+            .map { folder.newFile("$it-abcdef123456.apk").apply { writeText("data") } }
+        val kept = scanDownloads(folder.root, mapOf(installed.packageName to installed))
+        assertEquals(files.drop(1).map { it.name }.toSet(), kept.keys)
+        assertTrue(!files.first().exists() && files.drop(1).all { it.exists() })
+    }
 
     private val release = AndroidRelease(
         "Пример", null, null, null, "org.example.app", "1.0", 1L, Channel.STABLE,

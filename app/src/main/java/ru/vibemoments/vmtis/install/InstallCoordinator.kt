@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import ru.vibemoments.vmtis.catalog.AndroidRelease
 import ru.vibemoments.vmtis.catalog.STORE_ID
 import ru.vibemoments.vmtis.catalog.storeSigner
+import ru.vibemoments.vmtis.core.InstalledApp
 import ru.vibemoments.vmtis.core.InstallIssue
 import ru.vibemoments.vmtis.core.InstallProgress
 import ru.vibemoments.vmtis.core.PackageStateReader
@@ -24,6 +25,34 @@ import ru.vibemoments.vmtis.core.updateStatusFor
 import java.io.File
 import java.security.MessageDigest
 
+private val cacheName = Regex("""([a-zA-Z0-9._]+)-(\d+)-[a-f0-9]{12}\.apk""")
+private val partialName = Regex("""partial--?\d+\.apk""")
+
+internal fun needsFirstInstallConsent(installed: InstalledApp?, matchesInstalledSigner: Boolean): Boolean {
+    checkApk(installed == null || matchesInstalledSigner,
+        "Не удалось подтвердить подпись установленной версии. Обновите каталог и повторите попытку.")
+    return !matchesInstalledSigner
+}
+
+// The caller owns the download lock, so no partial file can be in use.
+internal fun scanDownloads(directory: File, installed: Map<String, InstalledApp> = emptyMap()): Map<String, Long> {
+    val files = mutableMapOf<String, Long>()
+    for (file in directory.listFiles().orEmpty()) {
+        if (!file.isFile) continue
+        if (partialName.matches(file.name)) {
+            file.delete()
+            continue
+        }
+        val (pkg, version) = cacheName.matchEntire(file.name)?.destructured ?: continue
+        val size = file.length()
+        if (size == 0L || installed[pkg]?.versionCode?.toString() == version) {
+            if (file.delete()) continue
+        }
+        if (size > 0) files[file.name] = size
+    }
+    return files
+}
+
 /** The cache and APK handoff have one owner, including during cancellation. */
 class InstallCoordinator(
     private val context: Context,
@@ -31,7 +60,7 @@ class InstallCoordinator(
 ) {
     data class State(
         val progress: Map<String, InstallProgress> = emptyMap(),
-        val cachedKeys: Set<String> = emptySet(),
+        val cachedFiles: Map<String, Long> = emptyMap(),
         val activeKey: String? = null,
     )
 
@@ -42,33 +71,47 @@ class InstallCoordinator(
     private val verifier = ApkVerifier(ApkMetadataInspector(context))
     private val handoff = PackageInstallerHandoff(context)
     private val directory = File(context.cacheDir, "downloads")
-    private val cacheName = Regex("""[a-zA-Z0-9._]+-\d+-[a-f0-9]{12}\.apk""")
     private val operation = Mutex()
     private var active: Job? = null
-
-    init {
-        refreshCacheIndex()
-    }
 
     fun keyOf(sourceId: String, release: AndroidRelease): String = "$sourceId:${release.packageName}:${release.versionCode}"
 
     fun cacheKey(release: AndroidRelease): String =
         "${release.packageName}-${release.versionCode}-${release.sha256.lowercase().take(12)}.apk"
 
-    private fun refreshCacheIndex() {
-        val keys = directory.listFiles().orEmpty()
-            .filter { it.isFile && it.length() > 0 && cacheName.matches(it.name) }
-            .mapTo(mutableSetOf()) { it.name }
-        _state.update { it.copy(cachedKeys = keys) }
+    private fun refreshCacheIndex(installed: Map<String, InstalledApp> = emptyMap()) {
+        val files = scanDownloads(directory, installed)
+        _state.update { it.copy(cachedFiles = files) }
+    }
+
+    suspend fun refreshCache(removeInstalled: Boolean) = withContext(Dispatchers.IO) {
+        if (!operation.tryLock()) return@withContext
+        try {
+            val installed = if (removeInstalled) {
+                val packages = directory.list().orEmpty().mapNotNull { cacheName.matchEntire(it)?.groupValues?.get(1) }.toSet()
+                try {
+                    if (packages.isEmpty()) emptyMap() else packageState.installedSubset(packages)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep all complete downloads when Android cannot confirm installed versions.
+                    emptyMap()
+                }
+            } else emptyMap()
+            refreshCacheIndex(installed)
+        } finally {
+            operation.unlock()
+        }
     }
 
     fun clearCache(): Boolean {
         if (!operation.tryLock()) return false
         return try {
             val files = directory.listFiles() ?: return !directory.exists()
-            files.forEach { it.delete() }
+            val owned = files.filter { it.isFile && (cacheName.matches(it.name) || partialName.matches(it.name)) }
+            owned.forEach { it.delete() }
             refreshCacheIndex()
-            files.none { it.exists() }
+            owned.none { it.exists() }
         } finally {
             operation.unlock()
         }
@@ -116,7 +159,7 @@ class InstallCoordinator(
                 }
             }
             checkApk(canHandoff(), "APK сохранён. Откройте страницу сборки и повторите установку.", InstallIssue.INSTALLER)
-            if (!facts.matchesInstalledSigner && !onTrustWarning(release, facts.signerSha256)) {
+            if (needsFirstInstallConsent(installed, facts.matchesInstalledSigner) && !onTrustWarning(release, facts.signerSha256)) {
                 InstallProgress.Idle
             } else {
                 currentCoroutineContext().ensureActive()

@@ -6,6 +6,10 @@ import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,6 +87,7 @@ data class OfficialCatalogState(
     val feeds: Map<String, SourceFeedState> = emptyMap(),
     val fromCache: Boolean = false,
     val error: String? = null,
+    val checkedAt: Long = 0L,
 )
 
 /**
@@ -100,6 +105,11 @@ class OfficialCatalogRepository(
     private val feedClient: FeedClient = FeedClient(),
 ) {
     internal suspend fun refreshIcons(state: OfficialCatalogState) = IconRefresh.refresh(context, client, state)
+
+    // The worker and the activity share the same snapshot, including the store's own update.
+    private val refreshLock = Mutex()
+    private val _latest = MutableStateFlow<OfficialCatalogState?>(null)
+    val latest = _latest.asStateFlow()
 
     private val catalogCache = CacheFile(context, "official-catalog.json")
     private val feedCache = CacheFile(context, "official-feeds")
@@ -127,7 +137,13 @@ class OfficialCatalogRepository(
      * Fetch the official catalog list, falling back to the bundled set, then load each
      * source feed. Never throws: failures become [SourceFeedState.Failed].
      */
-    suspend fun load(forceRefresh: Boolean = false): OfficialCatalogState = withContext(Dispatchers.IO) {
+    suspend fun load(forceRefresh: Boolean = false): OfficialCatalogState = refreshLock.withLock {
+        val result = fetchCatalog(forceRefresh)
+        _latest.value = result
+        result
+    }
+
+    private suspend fun fetchCatalog(forceRefresh: Boolean) = withContext(Dispatchers.IO) {
         val storeRequest = async { feedClient.fetch(STORE_URL) }
         val catalog = loadCatalogList(forceRefresh)
         // The bundled allowlist bounds concurrency. Each task only writes its own cache file.
@@ -144,7 +160,8 @@ class OfficialCatalogRepository(
         } else if (apk == null || !BuildConfig.DEBUG) {
             feeds[STORE_ID] = SourceFeedState.Failed("Не удалось проверить обновления VMTIS")
         }
-        OfficialCatalogState(feeds = feeds, fromCache = feeds.values.any { it is SourceFeedState.Ready && it.fromCache })
+        OfficialCatalogState(feeds = feeds, checkedAt = System.currentTimeMillis(),
+            fromCache = feeds.values.any { it is SourceFeedState.Ready && it.fromCache })
     }
 
     private fun loadSource(entry: CatalogEntry): SourceFeedState {

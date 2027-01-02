@@ -33,6 +33,18 @@ class UpdatesTest {
         assertEquals(false, OfficialCatalogState().hasFreshFeeds())
     }
 
+    @Test fun oldScreenCannotDismissANewerBackgroundNotification() {
+        val screen = OfficialCatalogState(feeds = mapOf("official" to SourceFeedState.Ready(source, 0)), checkedAt = 1)
+        val latest = screen.copy(checkedAt = 2)
+        val empty = UpdateCheckResult(emptyList(), 1)
+        assertEquals(false, screen.canClearUpdates(latest, empty))
+        assertEquals(false, latest.canClearUpdates(latest, empty.copy(candidates = listOf(update))))
+        assertEquals(false, latest.canClearUpdates(latest, empty.copy(error = "Incomplete")))
+        val cached = latest.copy(fromCache = true)
+        assertEquals(false, cached.canClearUpdates(cached, empty))
+        assertEquals(true, latest.canClearUpdates(latest, empty))
+    }
+
     @Test fun partialRefreshOnlyNotifiesFreshSourcesAndKeepsLastUnavailableVersions() {
         val state = OfficialCatalogState(feeds = mapOf(
             "official" to SourceFeedState.Ready(source, skipped = 0),
@@ -66,6 +78,27 @@ class UpdatesTest {
         assertEquals(listOf(Channel.BETA), channels(3000000000L, 34))
         assertEquals(emptyList<Channel>(), channels(3000000002L))
         assertEquals(0, availableUpdates(releases, emptyMap(), 35).size)
+    }
+
+    @Test fun betaFallsBackToCompatibleStableBeforeComparingWithInstalledVersion() {
+        val stable = releases[0].second.copy(versionCode = 101, minSdk = 26)
+        val beta = releases[1].second.copy(versionCode = 102, minSdk = 35)
+        val app = GroupedApp(stable.packageName, mapOf(Channel.STABLE to stable, Channel.BETA to beta))
+        val installed = mapOf(stable.packageName to update.installed.copy(versionCode = 100))
+        fun candidate(api: Int, channel: Channel): Long? {
+            val release = app.latestAllowedBy(channel, api) ?: return null
+            return availableUpdates(listOf("official" to release), installed, api).single().release.versionCode
+        }
+        assertEquals(101L, candidate(34, Channel.BETA))
+        assertEquals(102L, candidate(35, Channel.BETA))
+        assertEquals(101L, candidate(35, Channel.STABLE))
+        assertEquals(null, candidate(25, Channel.PREVIEW))
+    }
+
+    @Test fun devCanFallBackToBetaAndUnknownSdkIsCheckedWhenInstalling() {
+        val app = GroupedApp("org.example.app", releases.associate { it.second.channel to it.second })
+        assertEquals(Channel.BETA, app.latestAllowedBy(Channel.PREVIEW, 34)?.channel)
+        assertEquals(Channel.PREVIEW, app.latestAllowedBy(Channel.PREVIEW, 35)?.channel)
     }
 
     @Test fun selectedChannelIsAnInclusiveCeilingAndPicksNewestAllowedCode() {

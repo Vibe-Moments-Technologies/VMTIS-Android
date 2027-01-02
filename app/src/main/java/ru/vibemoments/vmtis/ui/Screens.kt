@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
@@ -295,6 +296,7 @@ fun AboutScreen(
     onNotifications: (Boolean) -> Unit,
     onPermission: () -> Unit,
     onClearCache: () -> Unit,
+    onRemoveInstalled: (Boolean) -> Unit,
     onHelp: () -> Unit,
     onMessage: (String) -> Unit,
 ) {
@@ -337,9 +339,14 @@ fun AboutScreen(
                 GroupDivider()
                 VmtisSettingsTile(Icons.Outlined.Delete, "Очистить загрузки", when {
                     state.activeKey != null -> "Дождитесь завершения загрузки"
-                    state.cachedKeys.isEmpty() -> "Сохранённых APK нет"
-                    else -> "Сохранено APK — ${state.cachedKeys.size}"
-                }, onClick = onClearCache.takeIf { state.activeKey == null && state.cachedKeys.isNotEmpty() })
+                    state.cachedFiles.isEmpty() -> "Сохранённых APK нет"
+                    else -> "APK в кеше · " + android.text.format.Formatter.formatShortFileSize(
+                        LocalContext.current, state.cachedFiles.values.sum())
+                }, onClick = onClearCache.takeIf { state.activeKey == null && state.cachedFiles.isNotEmpty() })
+                GroupDivider()
+                VmtisSettingsTile(Icons.Outlined.AutoDelete, "Автоочистка APK",
+                    "Удалять из кеша файлы уже установленных версий",
+                    checked = settings.removeInstalledApks, onCheckedChange = onRemoveInstalled)
             }
         }
         item {
@@ -386,7 +393,8 @@ internal fun AppDetailScreen(
     onAction: () -> Unit,
 ) {
     val release = detail.release
-    val info = release ?: detail.app.byChannel.values.first()
+    val latest = detail.app.latestAllowedBy(detail.selectedChannel)
+    val info = release ?: latest ?: detail.app.byChannel.values.first()
     val busy = action == InstallAction.CANCEL || action == InstallAction.HANDOFF
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
@@ -423,6 +431,8 @@ internal fun AppDetailScreen(
                 onChannel(Channel.entries[it])
             }
             Text(when {
+                release != null && latest != null && latest.versionCode > release.versionCode ->
+                    "Для ${latest.channel.label} ${latest.version} нужен Android API ${latest.minSdk}. Показана совместимая версия."
                 detail.selectedChannel == Channel.STABLE -> "Только стабильные релизы"
                 release != null && release.channel != detail.selectedChannel ->
                     "Последняя версия вышла в канале ${release.channel.label}"
@@ -437,9 +447,18 @@ internal fun AppDetailScreen(
                         Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.onSurfaceVariant)
                         Spacer(Modifier.width(14.dp))
                         Column {
-                            Text("Нет доступных версий", style = type.titleMedium)
-                            val next = Channel.entries.firstOrNull { it > detail.selectedChannel && it in detail.app.byChannel }
-                            Text(if (next == null) "Для этого приложения пока нет сборок." else "Доступны тестовые сборки в канале ${next.label}.",
+                            val minApi = detail.app.byChannel.values.filter { it.channel <= detail.selectedChannel }
+                                .mapNotNull { it.minSdk }.minOrNull()
+                            val next = Channel.entries.firstOrNull {
+                                it > detail.selectedChannel && detail.app.latestAllowedBy(it, android.os.Build.VERSION.SDK_INT) != null
+                            }
+                            Text(if (latest == null) "Нет доступных версий" else "Нет совместимых версий", style = type.titleMedium)
+                            detail.installed?.let {
+                                Text("На устройстве · ${it.versionName}", style = type.bodyMedium)
+                            }
+                            val reason = if (minApi != null) "Нужен Android API $minApi или выше."
+                                else "В выбранных каналах пока нет сборок."
+                            Text(if (next == null) reason else "$reason Попробуйте канал ${next.label}.",
                                 style = type.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }

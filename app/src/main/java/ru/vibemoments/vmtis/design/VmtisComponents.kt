@@ -192,7 +192,7 @@ fun ChoiceStrip(
                 Box(
                     Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.medium)
-                        .selectable(active, enabled, Role.RadioButton) { if (!active) onSelect(index) }
+                        .selectable(active, enabled, Role.RadioButton) { onSelect(index) }
                         .padding(vertical = 8.dp, horizontal = 3.dp),
                     contentAlignment = Alignment.Center,
                 ) {

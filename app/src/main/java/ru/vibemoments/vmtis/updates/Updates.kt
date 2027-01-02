@@ -43,6 +43,10 @@ data class UpdateCheckResult(val candidates: List<UpdateCandidate>, val checkedS
 internal fun OfficialCatalogState.hasFreshFeeds(): Boolean =
     feeds.isNotEmpty() && !fromCache && feeds.values.all { it is SourceFeedState.Ready && !it.fromCache }
 
+// Only a complete check of the current snapshot can invalidate a previously posted update.
+internal fun OfficialCatalogState.canClearUpdates(latest: OfficialCatalogState?, result: UpdateCheckResult) =
+    this === latest && !loading && hasFreshFeeds() && result.error == null && result.candidates.isEmpty()
+
 private fun OfficialCatalogState.isFresh(id: String) = (feeds[id] as? SourceFeedState.Ready)?.fromCache == false
 
 internal fun OfficialCatalogState.freshCandidates(candidates: List<UpdateCandidate>) =
@@ -88,7 +92,8 @@ class UpdateChecker(
         }
         val releases = feeds.flatMap { (id, feed) ->
             feed.source.groupedApps().mapNotNull { app ->
-                app.latestAllowedBy(channelPreferences["$id:${app.packageName}"] ?: Channel.STABLE)?.let { id to it }
+                val channel = channelPreferences["$id:${app.packageName}"] ?: Channel.STABLE
+                app.latestAllowedBy(channel, Build.VERSION.SDK_INT)?.let { id to it }
             }
         }
         val installed = snapshot ?: packageState.installedSubset(releases.map { it.second.packageName }.toSet())
@@ -120,11 +125,12 @@ class UpdateWorker(
         } catch (_: Exception) {
             return retryOnce()
         }
-        if (isStopped || !prefs.getBoolean("background_checks", true)) return Result.success()
+        if (isStopped || !prefs.getBoolean("background_checks", true) ||
+            app.container.catalogRepository.latest.value !== state) return Result.success()
         val fresh = state.hasFreshFeeds()
-        if (fresh && result.error == null) prefs.edit { putLong(LAST_CHECK, System.currentTimeMillis()) }
+        if (fresh && result.error == null) prefs.edit { putLong(LAST_CHECK, state.checkedAt) }
         val candidates = state.freshCandidates(result.candidates)
-        if (fresh && candidates.isEmpty()) clear(applicationContext)
+        if (state.canClearUpdates(app.container.catalogRepository.latest.value, result)) clear(applicationContext)
         if (candidates.isNotEmpty() && prefs.getBoolean("notifications", true)) {
             notify(candidates, prefs, state)
         }
